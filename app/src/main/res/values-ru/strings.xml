@@ -455,6 +455,8 @@
 <string name="ssh_private_key">Закрытый ключ</string>
 <string name="ssh_private_key_passphrase">Парольная фраза закрытого ключа</string>
 <string name="ssh_public_key">Открытый ключ</string>
+<string name="ssh_server_host_key">Ключ хоста SSH-сервера</string>
+<string name="ssh_server_host_key_required">Обязательное поле. Введите открытый ключ хоста сервера, полученный из доверенного источника.</string>
 <string name="standard">Стандарт</string>
 <string name="start">Старт</string>
 <string name="status_bar_notification_info_overflow">&gt;999</string>

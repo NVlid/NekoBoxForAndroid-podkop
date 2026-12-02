@@ -83,8 +83,8 @@ class SagerNet : Application(),
             Theme.apply(this)
             Theme.applyNightTheme()
             runOnDefaultDispatcher {
-                DefaultNetworkListener.start(this) {
-                    underlyingNetwork = it
+                DefaultNetworkListener.start(this) { network, _ ->
+                    underlyingNetwork = network
                 }
 
                 updateNotificationChannels()
@@ -201,6 +201,7 @@ class SagerNet : Application(),
         fun stopService() =
             application.sendBroadcast(Intent(Action.CLOSE).setPackage(application.packageName))
 
+        @Volatile
         var underlyingNetwork: Network? = null
 
         var appVersionNameForDisplay = {

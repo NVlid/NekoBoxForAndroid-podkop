@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/matsuridayo/libneko/protect_server"
@@ -30,7 +31,7 @@ import (
 	"github.com/sagernet/sing/service/pause"
 )
 
-var mainInstance *BoxInstance
+var mainInstance atomic.Pointer[BoxInstance]
 
 func VersionBox() string {
 	version := []string{
@@ -58,14 +59,8 @@ func VersionBox() string {
 
 func ResetAllConnections(system bool) {
 	if system {
-		if mainInstance != nil {
-			// sing-box 1.14 dropped the global conntrack table; the podkop
-			// engine closes the connections of a box and re-detects the
-			// network through the NetworkManager.
-			networkManager := service.FromContext[adapter.NetworkManager](mainInstance.ctx)
-			if networkManager != nil {
-				networkManager.ResetNetwork(mainInstance.ctx)
-			}
+		if instance := mainInstance.Load(); instance != nil {
+			instance.resetNetwork(false)
 		}
 		log.Println("Reset system connections done")
 	} else {
@@ -163,10 +158,31 @@ func (b *BoxInstance) Start() (err error) {
 	defer device.DeferPanicToError("box.Start", func(err_ error) { err = err_ })
 
 	if b.state == 0 {
+		if err := b.Box.Start(); err != nil {
+			return err
+		}
 		b.state = 1
-		return b.Box.Start()
+		return nil
 	}
 	return errors.New("already started")
+}
+
+// ResetNetwork discards connections and DNS results from the previous upstream network.
+func (b *BoxInstance) ResetNetwork() {
+	b.resetNetwork(true)
+}
+
+func (b *BoxInstance) resetNetwork(clearDNS bool) {
+	b.access.Lock()
+	defer b.access.Unlock()
+
+	if b.state != 1 {
+		return
+	}
+	b.Box.Network().ResetNetwork(b.ctx)
+	if clearDNS {
+		service.FromContext[adapter.DNSRouter](b.ctx).ClearCache()
+	}
 }
 
 func (b *BoxInstance) Close() (err error) {
@@ -182,8 +198,7 @@ func (b *BoxInstance) Close() (err error) {
 	b.state = 2
 
 	// clear main instance
-	if mainInstance == b {
-		mainInstance = nil
+	if mainInstance.CompareAndSwap(b, nil) {
 		goServeProtect(false)
 	}
 
@@ -211,7 +226,7 @@ func (b *BoxInstance) Wake() {
 }
 
 func (b *BoxInstance) SetAsMain() {
-	mainInstance = b
+	mainInstance.Store(b)
 	goServeProtect(true)
 }
 
@@ -263,14 +278,15 @@ func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err err
 		return speedtest.UrlTest(createProxyHttpClient(i, connectionTracker), link, timeout, speedtest.UrlTestStandard_RTT)
 	}
 	// test direct
-	if mainInstance == nil {
+	instance := mainInstance.Load()
+	if instance == nil {
 		return speedtest.UrlTest(createProxyHttpClient(nil, nil), link, timeout, speedtest.UrlTestStandard_RTT)
 	}
 	// test mainInstance
-	if mainInstance.v2api != nil {
-		connectionTracker = mainInstance.v2api
+	if instance.v2api != nil {
+		connectionTracker = instance.v2api
 	}
-	return speedtest.UrlTest(createProxyHttpClient(mainInstance, connectionTracker), link, timeout, speedtest.UrlTestStandard_RTT)
+	return speedtest.UrlTest(createProxyHttpClient(instance, connectionTracker), link, timeout, speedtest.UrlTestStandard_RTT)
 }
 
 // createProxyHttpClient replaces boxapi.CreateProxyHttpClient of sing-box

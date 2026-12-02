@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.LinkProperties
 import android.os.*
 import android.widget.Toast
 import io.nekohasekai.sagernet.Action
@@ -20,8 +21,10 @@ import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.plugin.PluginManager
 import io.nekohasekai.sagernet.utils.DefaultNetworkListener
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import libcore.BoxInstance
 import libcore.Libcore
 import moe.matsuri.nb4a.Protocols
 import moe.matsuri.nb4a.utils.Util
@@ -81,6 +84,7 @@ class BaseService {
 
         val binder = Binder(this)
         var connectingJob: Job? = null
+        var networkResetJob: Job? = null
 
         fun changeState(s: State, msg: String? = null) {
             if (state == s && msg == null) return
@@ -228,9 +232,6 @@ class BaseService {
                 release()
                 wakeLock = null
             }
-            runOnDefaultDispatcher {
-                DefaultNetworkListener.stop(this)
-            }
         }
 
         fun stopRunner(restart: Boolean = false, msg: String? = null) {
@@ -246,6 +247,10 @@ class BaseService {
 
             runOnMainDispatcher {
                 data.connectingJob?.cancelAndJoin() // ensure stop connecting first
+                DefaultNetworkListener.stop(this@Interface)
+                SagerNet.underlyingNetwork = null
+                data.networkResetJob?.cancelAndJoin()
+                data.networkResetJob = null
                 // we use a coroutineScope here to allow clean-up in parallel
                 coroutineScope {
                     killProcesses()
@@ -270,24 +275,23 @@ class BaseService {
             // TODO NEW save app stats?
         }
 
-        // networks
-        var upstreamInterfaceName: String?
-
         suspend fun preInit() {
-            DefaultNetworkListener.start(this) {
-                SagerNet.connectivity.getLinkProperties(it)?.also { link ->
-                    SagerNet.underlyingNetwork = it
-                    DataStore.vpnService?.updateUnderlyingNetwork()
-                    //
-                    val oldName = upstreamInterfaceName
-                    if (oldName != link.interfaceName) {
-                        upstreamInterfaceName = link.interfaceName
-                    }
-                    if (oldName != null && upstreamInterfaceName != null && oldName != upstreamInterfaceName) {
-                        Logs.d("Network changed: $oldName -> $upstreamInterfaceName")
-                        if (DataStore.networkChangeResetConnections) {
-                            Libcore.resetAllConnections(true)
-                        }
+            val resets = Channel<BoxInstance>(Channel.CONFLATED)
+            data.networkResetJob = runOnDefaultDispatcher {
+                for (core in resets) core.resetNetwork()
+            }
+            var readyLink: LinkProperties? = null
+            DefaultNetworkListener.start(this) { network, link ->
+                if (SagerNet.underlyingNetwork != network) {
+                    SagerNet.underlyingNetwork = network
+                    (this as? VpnService)?.updateUnderlyingNetwork()
+                    readyLink = null
+                }
+                if (network != null && link?.interfaceName != null && link != readyLink) {
+                    readyLink = link
+                    if (data.state.connected && DataStore.networkChangeResetConnections) {
+                        Logs.d("Upstream network changed: $network (${link.interfaceName})")
+                        data.proxy?.box?.let { resets.trySend(it) }
                     }
                 }
             }

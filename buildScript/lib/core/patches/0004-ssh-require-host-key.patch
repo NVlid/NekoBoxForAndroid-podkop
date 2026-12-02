@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: NekoBoxForAndroid-podkop <nekobox-podkop@localhost>
+Date: Wed, 2 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ssh: require a trusted server host key before dialing
+
+Fail at dial time so an unconfigured SSH member does not prevent other
+members of a selector from starting.
+
+diff --git a/protocol/ssh/outbound.go b/protocol/ssh/outbound.go
+--- a/protocol/ssh/outbound.go
++++ b/protocol/ssh/outbound.go
+@@ -135,6 +135,10 @@
+ func (s *Outbound) connect(ctx context.Context) (client *ssh.Client, err error) {
++	if len(s.hostKey) == 0 {
++		return nil, E.New("SSH server host key is required; set host_key to the server's trusted public key")
++	}
++
+ 	s.clientAccess.Lock()
+ 	defer s.clientAccess.Unlock()
+ 
+ 	if s.client != nil {
+ 		s.streams++
+@@ -165,9 +169,6 @@
+ 		ClientVersion:     s.clientVersion,
+ 		HostKeyAlgorithms: s.hostKeyAlgorithms,
+ 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+-			if len(s.hostKey) == 0 {
+-				return nil
+-			}
+ 			serverKey := key.Marshal()
+ 			for _, hostKey := range s.hostKey {
+ 				if bytes.Equal(serverKey, hostKey.Marshal()) {

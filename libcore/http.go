@@ -163,11 +163,12 @@ func (c *httpClient) Close() {
 
 type httpRequest struct {
 	*httpClient
-	request http.Request
+	request       http.Request
+	allowInsecure bool
 }
 
 func (r *httpRequest) AllowInsecure() {
-	r.tls.InsecureSkipVerify = true
+	r.allowInsecure = true
 }
 
 func (r *httpRequest) SetURL(link string) (err error) {
@@ -212,7 +213,15 @@ func (r *httpRequest) Execute() (HTTPResponse, error) {
 	if r.tryH3Direct && !r.trySocks5 {
 		return r.doH3Direct()
 	}
-	response, err := r.h1h2Client.Do(&r.request)
+	client := &r.h1h2Client
+	if r.allowInsecure {
+		// Isolate both the TLS configuration and the pool of authenticated connections.
+		transport := r.h1h2Transport.Clone()
+		transport.TLSClientConfig.InsecureSkipVerify = true
+		defer transport.CloseIdleConnections()
+		client = &http.Client{Transport: transport}
+	}
+	response, err := client.Do(&r.request)
 	if err != nil {
 		// trySocks5 && tryH3Direct
 		if r.tryH3Direct && errors.Is(err, errFailConnectSocks5) {
@@ -232,6 +241,8 @@ type requestFunc func() (response *http.Response, err error)
 func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	tlsConfig := r.tls.Clone()
+	tlsConfig.InsecureSkipVerify = r.allowInsecure
 
 	successCh := make(chan *http.Response, 1)
 	var finalErr error
@@ -255,7 +266,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 						if host, _, _ := net.SplitHostPort(addr); host != "" {
 							domain = host
 						}
-						echTls := ech.NewECHClientConfig(domain, &r.tls, gLocalDNSTransport)
+						echTls := ech.NewECHClientConfig(domain, tlsConfig, gLocalDNSTransport)
 						return echTls.Client(ctx, c)
 					},
 					DisableKeepAlives: true,
@@ -268,7 +279,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 			request := r.request.Clone(context.Background())
 			h3Client := &http.Client{
 				Transport: &http3.Transport{
-					TLSClientConfig: r.tls.Clone(),
+					TLSClientConfig: tlsConfig.Clone(),
 					QUICConfig: &quic.Config{
 						MaxIdleTimeout: time.Second,
 					},

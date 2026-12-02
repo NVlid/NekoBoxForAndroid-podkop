@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Intent
 import android.os.PowerManager
-import io.nekohasekai.sagernet.SagerNet
 
 class ProxyService : Service(), BaseService.Interface {
     override val data = BaseService.Data(this)
@@ -13,7 +12,6 @@ class ProxyService : Service(), BaseService.Interface {
         ServiceNotification(this, profileName, "service-proxy", true)
 
     override var wakeLock: PowerManager.WakeLock? = null
-    override var upstreamInterfaceName: String? = null
 
     @SuppressLint("WakelockTimeout")
     override fun acquireWakeLock() {
