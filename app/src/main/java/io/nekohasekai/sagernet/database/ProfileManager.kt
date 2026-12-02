@@ -1,6 +1,7 @@
 package io.nekohasekai.sagernet.database
 
 import android.database.sqlite.SQLiteCantOpenDatabaseException
+import androidx.room.withTransaction
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SrsRuleSets
 import io.nekohasekai.sagernet.aidl.TrafficData
@@ -93,9 +94,29 @@ object ProfileManager {
 
     suspend fun updateProfile(profiles: List<ProxyEntity>) {
         SagerDatabase.proxyDao.updateProxy(profiles)
-        profiles.forEach {
-            iterator { onUpdated(it, false) }
+        profiles.forEach { postUpdate(it) }
+    }
+
+    suspend fun saveTestResults(results: Collection<ProxyEntity>): List<ProxyEntity> {
+        if (results.isEmpty()) return emptyList()
+        val saved = SagerDatabase.instance.withTransaction {
+            val dao = SagerDatabase.proxyDao
+            results.mapNotNull { result ->
+                val current = dao.getById(result.id) ?: return@mapNotNull null
+                if (current.groupId != result.groupId || current.type != result.type ||
+                    current.requireBean() != result.requireBean()
+                ) return@mapNotNull null
+
+                dao.updateTestResult(result.id, result.ping, result.status, result.error)
+                current.apply {
+                    ping = result.ping
+                    status = result.status
+                    error = result.error
+                }
+            }
         }
+        saved.forEach { postUpdate(it, noTraffic = true) }
+        return saved
     }
 
     suspend fun deleteProfile2(groupId: Long, profileId: Long) {

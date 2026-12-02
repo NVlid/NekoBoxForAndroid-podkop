@@ -365,6 +365,7 @@
     <string name="connection_test_refused">Connection refused</string>
     <string name="connection_test_unreachable">Unreachable</string>
     <string name="connection_test_timeout">Timeout</string>
+    <string name="connection_test_network_changed">The network changed. Try the test again.</string>
     <string name="append_http_proxy">Append HTTP Proxy to VPN</string>
     <string name="append_http_proxy_sum">HTTP proxy will be used directly from (browser/ some
         supported apps), without going through the virtual NIC device (Android 10+)</string>
@@ -387,6 +388,7 @@
     <string name="auto_update_delay">Auto Update Delay (In minutes)</string>
     <string name="update_when_connected_only">Update only when connected</string>
     <string name="update_when_connected_only_sum">Prevent IP address leakage</string>
+    <string name="subscription_proxy_unavailable">The active proxy is unavailable. The subscription was not downloaded directly.</string>
     <string name="subscription_user_agent">UserAgent</string>
     <string name="subscription_device_settings">Subscription device identity</string>
     <string name="subscription_hwid">HWID</string>

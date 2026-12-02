@@ -116,6 +116,7 @@
 <string name="connection_test_tcp_ping_unavailable">TCPing недоступен</string>
 <string name="connection_test_testing">Тестирование…</string>
 <string name="connection_test_timeout">Тайм-аут</string>
+<string name="connection_test_network_changed">Сеть изменилась. Повторите проверку.</string>
 <string name="connection_test_unreachable">Недоступен</string>
 <string name="connection_test_url">URL-адрес проверки подключения</string>
 <string name="connection_test_url_test">URL Тест</string>
@@ -512,6 +513,7 @@
 <string name="update_subscription_warning">Прокси-сервер не подключен, вы уверены, что хотите продолжить обновление?</string>
 <string name="update_when_connected_only">Обновлять только при подключении</string>
 <string name="update_when_connected_only_sum">Предотвратить утечку IP-адреса</string>
+<string name="subscription_proxy_unavailable">Активный прокси недоступен. Подписка не была загружена напрямую.</string>
 <string name="use_selector">Использовать селектор</string>
 <string name="username">Имя пользователя</string>
 <string name="username_opt">Имя пользователя (необязательно)</string>

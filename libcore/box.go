@@ -267,6 +267,28 @@ func (b *BoxInstance) SelectOutbound(tag string) bool {
 	return false
 }
 
+// NewProxyHttpClient dials the active proxy outbound without routing through
+// the mixed inbound or falling back to a direct connection.
+func (b *BoxInstance) NewProxyHttpClient() HTTPClient {
+	client := newHTTPClient()
+	client.ctx = b.ctx
+	client.h1h2Transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		outbound, _ := b.Outbound().Outbound("proxy")
+		for {
+			selector, isGroup := outbound.(adapter.OutboundGroup)
+			if !isGroup {
+				break
+			}
+			outbound = selector.Selected(network)
+		}
+		if outbound == nil || outbound.Type() == constant.TypeDirect {
+			return nil, errors.New("active proxy outbound is unavailable")
+		}
+		return outbound.DialContext(ctx, network, metadata.ParseSocksaddr(addr))
+	}
+	return client
+}
+
 func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err error) {
 	defer device.DeferPanicToError("box.UrlTest", func(err_ error) { err = err_ })
 	var connectionTracker adapter.ConnectionTracker

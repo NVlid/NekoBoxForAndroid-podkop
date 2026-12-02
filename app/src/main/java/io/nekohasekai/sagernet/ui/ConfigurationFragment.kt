@@ -19,6 +19,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
@@ -92,11 +93,12 @@ import io.nekohasekai.sagernet.ui.profile.VMessSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.WireGuardSettingsActivity
 import io.nekohasekai.sagernet.widget.QRCodeDialog
 import io.nekohasekai.sagernet.widget.UndoSnackbarManager
-import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -107,10 +109,12 @@ import moe.matsuri.nb4a.proxy.config.ConfigSettingActivity
 import moe.matsuri.nb4a.proxy.shadowtls.ShadowTLSSettingsActivity
 import moe.matsuri.nb4a.ui.ConnectionTestNotification
 import okhttp3.internal.closeQuietly
+import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
@@ -487,7 +491,7 @@ class ConfigurationFragment @JvmOverloads constructor(
                         }
                     }
                     if (toClear.isNotEmpty()) {
-                        ProfileManager.updateProfile(toClear)
+                        ProfileManager.saveTestResults(toClear)
                     }
                 }
             }
@@ -584,7 +588,7 @@ class ConfigurationFragment @JvmOverloads constructor(
             }
 
             R.id.action_connection_tcp_ping -> {
-                pingTest(false)
+                pingTest()
             }
 
             R.id.action_connection_url_test -> {
@@ -611,7 +615,7 @@ class ConfigurationFragment @JvmOverloads constructor(
         val dialogStatus = AtomicInteger(0) // 1: hidden 2: cancelled
         var notification: ConnectionTestNotification? = null
 
-        val results: MutableSet<ProxyEntity> = ConcurrentHashMap.newKeySet()
+        val results = ConcurrentLinkedQueue<ProxyEntity>()
         var proxyN = 0
         val finishedN = AtomicInteger(0)
 
@@ -689,138 +693,96 @@ class ConfigurationFragment @JvmOverloads constructor(
 
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
-    @Suppress("EXPERIMENTAL_API_USAGE")
-    fun pingTest(icmpPing: Boolean) {
+    private class NetworkChangedException : IOException()
+
+    private fun tcpLatency(profile: ProxyEntity): Int {
+        val bean = profile.requireBean()
+        repeat(2) {
+            val network = SagerNet.underlyingNetwork
+            if (network == null && DataStore.serviceState.started &&
+                DataStore.serviceMode == Key.MODE_VPN
+            ) {
+                throw NetworkChangedException()
+            }
+            try {
+                val address = if (bean.serverAddress.isIpAddress()) {
+                    InetAddress.getByName(bean.serverAddress)
+                } else {
+                    val addresses = network?.getAllByName(bean.serverAddress)
+                        ?: InetAddress.getAllByName(bean.serverAddress)
+                    addresses.firstOrNull() ?: throw UnknownHostException()
+                }
+                val elapsed = (network?.socketFactory?.createSocket() ?: Socket()).use { socket ->
+                    val start = SystemClock.elapsedRealtime()
+                    socket.connect(InetSocketAddress(address, bean.serverPort), 3000)
+                    (SystemClock.elapsedRealtime() - start).toInt()
+                }
+                if (network == SagerNet.underlyingNetwork) return elapsed
+            } catch (e: IOException) {
+                if (network == SagerNet.underlyingNetwork) throw e
+            }
+        }
+        throw NetworkChangedException()
+    }
+
+    fun pingTest() {
         if (DataStore.runningTest) return else DataStore.runningTest = true
         val test = TestDialog()
         val dialog = test.builder.show()
-        val testJobs = mutableListOf<Job>()
         val group = DataStore.currentGroup()
 
         val mainJob = runOnDefaultDispatcher {
-            val profilesList = SagerDatabase.proxyDao.getByGroup(group.id).filter {
-                if (icmpPing) {
-                    if (it.requireBean().canICMPing()) {
-                        return@filter true
-                    }
-                } else {
-                    if (it.requireBean().canTCPing()) {
-                        return@filter true
-                    }
-                }
-                return@filter false
-            }
+            val profilesList = SagerDatabase.proxyDao.getByGroup(group.id)
+                .filter { it.requireBean().canTCPing() }
             test.proxyN = profilesList.size
             val profiles = ConcurrentLinkedQueue(profilesList)
-            repeat(DataStore.connectionTestConcurrent) {
-                testJobs.add(launch(Dispatchers.IO) {
-                    while (isActive) {
-                        val profile = profiles.poll() ?: break
-
-                        profile.status = 0
-                        test.update(profile, finished = false)
-                        var address = profile.requireBean().serverAddress
-                        if (!address.isIpAddress()) {
+            coroutineScope {
+                repeat(DataStore.connectionTestConcurrent.coerceIn(1, 32)) {
+                    launch(Dispatchers.IO) {
+                        while (isActive) {
+                            val profile = profiles.poll() ?: break
+                            profile.status = 0
+                            test.update(profile, finished = false)
                             try {
-                                SagerNet.underlyingNetwork!!.getAllByName(address).apply {
-                                    if (isNotEmpty()) {
-                                        address = this[0].hostAddress
-                                    }
+                                profile.ping = tcpLatency(profile)
+                                profile.status = 1
+                                profile.error = null
+                            } catch (_: NetworkChangedException) {
+                                profile.status = 2
+                                profile.error = app.getString(R.string.connection_test_network_changed)
+                            } catch (_: UnknownHostException) {
+                                profile.status = 2
+                                profile.error = app.getString(R.string.connection_test_domain_not_found)
+                            } catch (_: SocketTimeoutException) {
+                                profile.status = 2
+                                profile.error = app.getString(R.string.connection_test_timeout)
+                            } catch (e: IOException) {
+                                val message = e.readableMessage
+                                profile.status = 2
+                                profile.error = when {
+                                    message.contains("ECONNREFUSED") ->
+                                        app.getString(R.string.connection_test_refused)
+                                    message.contains("ENETUNREACH") ->
+                                        app.getString(R.string.connection_test_unreachable)
+                                    else -> message
                                 }
-                            } catch (ignored: UnknownHostException) {
+                            } catch (e: Exception) {
+                                profile.status = 3
+                                profile.error = e.readableMessage
                             }
-                        }
-                        if (!isActive) break
-                        if (!address.isIpAddress()) {
-                            profile.status = 2
-                            profile.error = app.getString(R.string.connection_test_domain_not_found)
-                            test.update(profile)
-                            continue
-                        }
-                        try {
-                            if (icmpPing) {
-                                // removed
-                            } else {
-                                val socket =
-                                    SagerNet.underlyingNetwork?.socketFactory?.createSocket()
-                                        ?: Socket()
-                                try {
-                                    socket.soTimeout = 3000
-                                    socket.bind(InetSocketAddress(0))
-                                    val start = SystemClock.elapsedRealtime()
-                                    socket.connect(
-                                        InetSocketAddress(
-                                            address, profile.requireBean().serverPort
-                                        ), 3000
-                                    )
-                                    if (!isActive) break
-                                    profile.status = 1
-                                    profile.ping = (SystemClock.elapsedRealtime() - start).toInt()
-                                    test.update(profile)
-                                } finally {
-                                    socket.closeQuietly()
-                                }
-                            }
-                        } catch (e: Exception) {
                             if (!isActive) break
-                            val message = e.readableMessage
-
-                            if (icmpPing) {
-                                profile.status = 2
-                                profile.error = getString(R.string.connection_test_unreachable)
-                            } else {
-                                profile.status = 2
-                                when {
-                                    !message.contains("failed:") -> profile.error =
-                                        getString(R.string.connection_test_timeout)
-
-                                    else -> when {
-                                        message.contains("ECONNREFUSED") -> {
-                                            profile.error =
-                                                getString(R.string.connection_test_refused)
-                                        }
-
-                                        message.contains("ENETUNREACH") -> {
-                                            profile.error =
-                                                getString(R.string.connection_test_unreachable)
-                                        }
-
-                                        else -> {
-                                            profile.status = 3
-                                            profile.error = message
-                                        }
-                                    }
-                                }
-                            }
                             test.update(profile)
                         }
                     }
-                })
+                }
             }
-
-            testJobs.joinAll()
 
             runOnMainDispatcher {
                 test.cancel()
             }
         }
         test.cancel = {
-            test.dialogStatus.set(2)
-            dialog.dismiss()
-            runOnDefaultDispatcher {
-                mainJob.cancel()
-                testJobs.forEach { it.cancel() }
-                test.results.forEach {
-                    try {
-                        ProfileManager.updateProfile(it)
-                    } catch (e: Exception) {
-                        Logs.w(e)
-                    }
-                }
-                GroupManager.postReload(DataStore.currentGroupId())
-                DataStore.runningTest = false
-            }
+            finishConnectionTest(test, dialog, mainJob, group.id)
         }
         test.minimize = {
             test.dialogStatus.set(1)
@@ -832,65 +794,49 @@ class ConfigurationFragment @JvmOverloads constructor(
         }
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
     fun urlTest() {
         if (DataStore.runningTest) return else DataStore.runningTest = true
         val test = TestDialog()
         val dialog = test.builder.show()
-        val testJobs = mutableListOf<Job>()
         val group = DataStore.currentGroup()
 
         val mainJob = runOnDefaultDispatcher {
             val profilesList = SagerDatabase.proxyDao.getByGroup(group.id)
             test.proxyN = profilesList.size
             val profiles = ConcurrentLinkedQueue(profilesList)
-            repeat(DataStore.connectionTestConcurrent) {
-                testJobs.add(launch(Dispatchers.IO) {
-                    val urlTest = UrlTest() // note: this is NOT in bg process
-                    while (isActive) {
-                        val profile = profiles.poll() ?: break
-                        profile.status = 0
-                        test.update(profile, finished = false)
-
-                        try {
-                            val result = urlTest.doTest(profile)
-                            profile.status = 1
-                            profile.ping = result
-                        } catch (e: PluginManager.PluginNotFoundException) {
-                            profile.status = 2
-                            profile.error = e.readableMessage
-                        } catch (e: Exception) {
-                            profile.status = 3
-                            profile.error = e.readableMessage
+            coroutineScope {
+                repeat(DataStore.connectionTestConcurrent.coerceIn(1, 32)) {
+                    launch(Dispatchers.IO) {
+                        val urlTest = UrlTest()
+                        while (isActive) {
+                            val profile = profiles.poll() ?: break
+                            profile.status = 0
+                            test.update(profile, finished = false)
+                            try {
+                                profile.ping = urlTest.doTest(profile)
+                                profile.status = 1
+                                profile.error = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: PluginManager.PluginNotFoundException) {
+                                profile.status = 2
+                                profile.error = e.readableMessage
+                            } catch (e: Exception) {
+                                profile.status = 3
+                                profile.error = e.readableMessage
+                            }
+                            test.update(profile)
                         }
-
-                        test.update(profile)
                     }
-                })
+                }
             }
-
-            testJobs.joinAll()
 
             runOnMainDispatcher {
                 test.cancel()
             }
         }
         test.cancel = {
-            test.dialogStatus.set(2)
-            dialog.dismiss()
-            runOnDefaultDispatcher {
-                mainJob.cancel()
-                testJobs.forEach { it.cancel() }
-                test.results.forEach {
-                    try {
-                        ProfileManager.updateProfile(it)
-                    } catch (e: Exception) {
-                        Logs.w(e)
-                    }
-                }
-                GroupManager.postReload(DataStore.currentGroupId())
-                DataStore.runningTest = false
-            }
+            finishConnectionTest(test, dialog, mainJob, group.id)
         }
         test.minimize = {
             test.dialogStatus.set(1)
@@ -899,6 +845,27 @@ class ConfigurationFragment @JvmOverloads constructor(
                 "[${group.displayName()}] ${getString(R.string.connection_test)}"
             )
             dialog.hide()
+        }
+    }
+
+    private fun finishConnectionTest(
+        test: TestDialog,
+        dialog: AlertDialog,
+        job: Job,
+        groupId: Long,
+    ) {
+        if (test.dialogStatus.getAndSet(2) == 2) return
+        dialog.dismiss()
+        runOnDefaultDispatcher {
+            try {
+                job.cancelAndJoin()
+                ProfileManager.saveTestResults(test.results)
+                GroupManager.postReload(groupId)
+            } catch (e: Exception) {
+                Logs.w(e)
+            } finally {
+                DataStore.runningTest = false
+            }
         }
     }
 
@@ -1514,7 +1481,7 @@ class ConfigurationFragment @JvmOverloads constructor(
                             if (update) {
                                 ProfileManager.postUpdate(lastSelected)
                                 if (DataStore.serviceState.canStop && reloadAccess.tryLock()) {
-                                    SagerNet.reloadService()
+                                    SagerNet.reloadService(switchProfile = true)
                                     reloadAccess.unlock()
                                 }
                             } else if (SagerNet.isTv) {

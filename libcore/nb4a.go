@@ -25,6 +25,10 @@ func NekoLogPrintln(s string) {
 	log.Println(s)
 }
 
+func NekoLogName() string {
+	return "neko-v2.log"
+}
+
 func NekoLogClear() {
 	neko_log.LogWriter.Truncate()
 }
@@ -62,7 +66,7 @@ func InitCore(process, cachePath, internalAssets, externalAssets string,
 	}
 	neko_log.LogWriterDisable = !logEnable
 	neko_log.TruncateOnStart = isBgProcess
-	neko_log.SetupLog(int(maxLogSizeKb)*1024, filepath.Join(cachePath, "neko.log"))
+	neko_log.SetupLog(int(maxLogSizeKb)*1024, filepath.Join(cachePath, NekoLogName()))
 
 	// nekoutils
 	nekoutils.Selector_OnProxySelected = intfNB4A.Selector_OnProxySelected

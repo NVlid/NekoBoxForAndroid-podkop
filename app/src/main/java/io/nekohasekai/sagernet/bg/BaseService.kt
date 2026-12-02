@@ -17,6 +17,7 @@ import io.nekohasekai.sagernet.bg.proto.ProxyInstance
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.SagerDatabase
+import io.nekohasekai.sagernet.group.SubscriptionDownload
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.plugin.PluginManager
 import io.nekohasekai.sagernet.utils.DefaultNetworkListener
@@ -46,6 +47,7 @@ class BaseService {
     interface ExpectedException
 
     class Data internal constructor(private val service: Interface) {
+        @Volatile
         var state = State.Stopped
         var proxy: ProxyInstance? = null
         var notification: ServiceNotification? = null
@@ -54,13 +56,14 @@ class BaseService {
             when (intent.action) {
                 Intent.ACTION_SHUTDOWN -> service.persistStats()
                 Action.RELOAD -> service.reload()
+                Action.SWITCH_PROFILE -> service.reload(switchProfile = true)
                 // Action.SWITCH_WAKE_LOCK -> runOnDefaultDispatcher { service.switchWakeLock() }
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         if (SagerNet.power.isDeviceIdleMode) {
-                            proxy?.box?.sleep()
+                            proxy?.takeIf { it.isInitialized() }?.box?.sleep()
                         } else {
-                            proxy?.box?.wake()
+                            proxy?.takeIf { it.isInitialized() }?.box?.wake()
                             if (DataStore.wakeResetConnections) {
                                 Libcore.resetAllConnections(true)
                             }
@@ -157,6 +160,23 @@ class BaseService {
             }
         }
 
+        override fun downloadSubscription(
+            link: String,
+            userAgent: String,
+            headers: Bundle,
+        ): ParcelFileDescriptor? {
+            check(android.os.Binder.getCallingUid() == android.os.Process.myUid())
+            val state = data ?: return null
+            if (!state.state.connected) return null
+            val proxy = state.proxy ?: return null
+            return try {
+                SubscriptionDownload.fetch(proxy.box.newProxyHttpClient(), link, userAgent)
+                    .openBody(headers)
+            } catch (e: Exception) {
+                throw IllegalStateException(e.readableMessage)
+            }
+        }
+
         fun stateChanged(s: State, msg: String?) = launch {
             val profileName = profileName
             broadcast { it.stateChanged(s.ordinal, profileName, msg) }
@@ -182,21 +202,12 @@ class BaseService {
         fun onBind(intent: Intent): IBinder? =
             if (intent.action == Action.SERVICE) data.binder else null
 
-        fun reload() {
+        fun reload(switchProfile: Boolean = false) {
             if (DataStore.selectedProxy == 0L) {
                 stopRunner(false, (this as Context).getString(R.string.profile_empty))
-            }
-            if (canReloadSelector()) {
-                val ent = SagerDatabase.proxyDao.getById(DataStore.selectedProxy)
-                val tag = data.proxy!!.config.profileTagMap[ent?.id] ?: ""
-                if (tag.isNotBlank() && ent != null) {
-                    // select from GUI
-                    data.proxy!!.box.selectOutbound(tag)
-                    // or select from webui
-                    // => selector_OnProxySelected
-                }
                 return
             }
+            if (switchProfile && data.state.connected && switchSelectorProfile()) return
             val s = data.state
             when {
                 s == State.Stopped -> startRunner()
@@ -205,15 +216,13 @@ class BaseService {
             }
         }
 
-        fun canReloadSelector(): Boolean {
-            if ((data.proxy?.config?.selectorGroupId ?: -1L) < 0) return false
-            val ent = SagerDatabase.proxyDao.getById(DataStore.selectedProxy) ?: return false
-            val tmpBox = ProxyInstance(ent)
-            tmpBox.buildConfigTmp()
-            if (tmpBox.lastSelectorGroupId == data.proxy?.lastSelectorGroupId) {
-                return true
-            }
-            return false
+        private fun switchSelectorProfile(): Boolean {
+            val proxy = data.proxy?.takeIf { it.isInitialized() } ?: return false
+            if (proxy.config.selectorGroupId < 0) return false
+            val profile = SagerDatabase.proxyDao.getById(DataStore.selectedProxy) ?: return false
+            if (profile.groupId != proxy.config.selectorGroupId) return false
+            val tag = proxy.config.profileTagMap[profile.id]?.takeIf { it.isNotBlank() } ?: return false
+            return proxy.box.selectOutbound(tag)
         }
 
         suspend fun startProcesses() {
@@ -315,10 +324,9 @@ class BaseService {
         }
 
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-            DataStore.baseService = this
-
             val data = data
             if (data.state != State.Stopped) return Service.START_NOT_STICKY
+            DataStore.baseService = this
             val profile = SagerDatabase.proxyDao.getById(DataStore.selectedProxy)
             this as Context
             if (profile == null) { // gracefully shutdown: https://stackoverflow.com/q/47337857/2245107
@@ -333,6 +341,7 @@ class BaseService {
             if (!data.closeReceiverRegistered) {
                 val filter = IntentFilter().apply {
                     addAction(Action.RELOAD)
+                    addAction(Action.SWITCH_PROFILE)
                     addAction(Intent.ACTION_SHUTDOWN)
                     addAction(Action.CLOSE)
                     // addAction(Action.SWITCH_WAKE_LOCK)
@@ -361,7 +370,7 @@ class BaseService {
             }
 
             data.changeState(State.Connecting)
-            runOnMainDispatcher {
+            val connecting = data.binder.launch(start = CoroutineStart.LAZY) {
                 try {
                     data.notification = createNotification(ServiceNotification.genTitle(profile))
 
@@ -402,6 +411,8 @@ class BaseService {
                     data.connectingJob = null
                 }
             }
+            data.connectingJob = connecting
+            connecting.start()
             return Service.START_NOT_STICKY
         }
     }

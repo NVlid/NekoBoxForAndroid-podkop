@@ -27,7 +27,8 @@ abstract class GroupUpdater {
         proxyGroup: ProxyGroup,
         subscription: SubscriptionBean,
         userInterface: GroupManager.Interface?,
-        byUser: Boolean
+        byUser: Boolean,
+        proxyOnly: Boolean,
     )
 
     data class Progress(
@@ -59,15 +60,15 @@ abstract class GroupUpdater {
 
             lookupJobs.add(GlobalScope.launch(lookupPool) {
                 try {
+                    val network = SagerNet.underlyingNetwork
                     val results = if (
-                        SagerNet.underlyingNetwork != null &&
+                        network != null &&
                         DataStore.enableFakeDns &&
                         DataStore.serviceState.started &&
                         DataStore.serviceMode == Key.MODE_VPN
                     ) {
                         // FakeDNS
-                        SagerNet.underlyingNetwork!!
-                            .getAllByName(profile.serverAddress)
+                        network.getAllByName(profile.serverAddress)
                             .filterNotNull()
                     } else {
                         // System DNS is enough (when VPN connected, it uses v2ray-core)
@@ -132,29 +133,36 @@ abstract class GroupUpdater {
 
         suspend fun executeUpdate(proxyGroup: ProxyGroup, byUser: Boolean): Boolean {
             return coroutineScope {
-                if (!updating.add(proxyGroup.id)) cancel()
-                GroupManager.postReload(proxyGroup.id)
-
-                val subscription = proxyGroup.subscription!!
-                val connected = DataStore.serviceState.connected
+                if (!updating.add(proxyGroup.id)) return@coroutineScope false
                 val userInterface = GroupManager.userInterface
-
-                if (byUser && (subscription.link?.startsWith("http://") == true || subscription.updateWhenConnectedOnly) && !connected) {
-                    if (userInterface == null || !userInterface.confirm(app.getString(R.string.update_subscription_warning))) {
-                        finishUpdate(proxyGroup)
-                        cancel()
-                        return@coroutineScope true
-                    }
-                }
-
                 try {
-                    RawUpdater.doUpdate(proxyGroup, subscription, userInterface, byUser)
+                    GroupManager.postReload(proxyGroup.id)
+                    val subscription = requireNotNull(proxyGroup.subscription)
+                    val connected = DataStore.serviceState.connected
+                    val networkSubscription = !subscription.link.startsWith("content://")
+                    val needsConfirmation = byUser && networkSubscription && !connected &&
+                        (subscription.link.startsWith("http://") || subscription.updateWhenConnectedOnly)
+                    if (needsConfirmation &&
+                        userInterface?.confirm(app.getString(R.string.update_subscription_warning)) != true
+                    ) {
+                        return@coroutineScope false
+                    }
+                    RawUpdater.doUpdate(
+                        proxyGroup,
+                        subscription,
+                        userInterface,
+                        byUser,
+                        proxyOnly = subscription.updateWhenConnectedOnly && !needsConfirmation,
+                    )
                     true
-                } catch (e: Throwable) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
                     Logs.w(e)
                     userInterface?.onUpdateFailure(proxyGroup, e.readableMessage)
-                    finishUpdate(proxyGroup)
                     false
+                } finally {
+                    withContext(NonCancellable) { finishUpdate(proxyGroup) }
                 }
             }
         }

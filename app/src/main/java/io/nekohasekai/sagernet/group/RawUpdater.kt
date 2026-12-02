@@ -1,7 +1,6 @@
 package io.nekohasekai.sagernet.group
 
 import android.annotation.SuppressLint
-import android.os.Build
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.*
 import io.nekohasekai.sagernet.fmt.AbstractBean
@@ -43,7 +42,8 @@ object RawUpdater : GroupUpdater() {
         proxyGroup: ProxyGroup,
         subscription: SubscriptionBean,
         userInterface: GroupManager.Interface?,
-        byUser: Boolean
+        byUser: Boolean,
+        proxyOnly: Boolean,
     ) {
 
         val link = subscription.link
@@ -57,32 +57,23 @@ object RawUpdater : GroupUpdater() {
                 ?: error(app.getString(R.string.no_proxies_found_in_subscription))
         } else {
 
-            val response = Libcore.newHttpClient().apply {
-                trySocks5(DataStore.mixedPort)
-                tryH3Direct()
-                when (DataStore.appTLSVersion) {
-                    "1.3" -> restrictedTLS()
+            val response = if (proxyOnly) {
+                SubscriptionDownload.fetchViaProxy(link, subscription.customUserAgent)
+            } else {
+                val client = Libcore.newHttpClient().apply {
+                    trySocks5(DataStore.mixedPort)
+                    tryH3Direct()
                 }
-            }.newRequest().apply {
-                if (DataStore.allowInsecureOnRequest) {
-                    allowInsecure()
-                }
-                setURL(subscription.link)
-                setUserAgent(subscription.customUserAgent.takeIf { it.isNotBlank() } ?: USER_AGENT)
-                setHeader("X-HWID", DataStore.effectiveSubscriptionHwid())
-                setHeader("X-Device-OS", "Android")
-                setHeader("X-Ver-OS", Build.VERSION.RELEASE)
-                setHeader("X-Device-Model", DataStore.effectiveSubscriptionDeviceName())
-            }.execute()
-            proxies = parseRaw(Util.getStringBox(response.contentString))
+                SubscriptionDownload.fetch(client, link, subscription.customUserAgent)
+            }
+            proxies = parseRaw(response.body.toString(Charsets.UTF_8))
                 ?: error(app.getString(R.string.no_proxies_found))
 
-            subscription.subscriptionUserinfo =
-                Util.getStringBox(response.getHeader("Subscription-Userinfo"))
+            subscription.subscriptionUserinfo = response.userInfo
 
             // 修改默认名字
             if (proxyGroup.name?.startsWith("Subscription #") == true) {
-                var remoteName = Util.getStringBox(response.getHeader("content-disposition"))
+                var remoteName = response.disposition
                 if (remoteName.isNotBlank()) {
                     remoteName = Util.decodeFilename(remoteName)
                     if (remoteName.isNotBlank()) {
@@ -221,8 +212,6 @@ object RawUpdater : GroupUpdater() {
 
         subscription.lastUpdated = (System.currentTimeMillis() / 1000).toInt()
         SagerDatabase.groupDao.updateGroup(proxyGroup)
-        finishUpdate(proxyGroup)
-
         userInterface?.onUpdateSuccess(
             proxyGroup, changed, added, updated, deleted, duplicate, byUser
         )

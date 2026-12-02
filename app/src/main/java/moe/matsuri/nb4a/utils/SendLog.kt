@@ -6,43 +6,29 @@ import androidx.core.content.FileProvider
 import io.nekohasekai.sagernet.BuildConfig
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
-import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
-import io.nekohasekai.sagernet.ktx.use
 import io.nekohasekai.sagernet.utils.CrashHandler
+import libcore.Libcore
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.io.IOException
 
 object SendLog {
-    // Create full log and send
+    private val url = Regex("""[a-z][a-z0-9+.-]*://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+    private val credential = Regex(
+        """("?(?:[\w-]*password|passphrase|private[_-]?key|uuid|token|secret|authorization)"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}\]]+)""",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun sendLog(context: Context, title: String) {
         val logFile = File.createTempFile(
             "$title ",
             ".log",
             File(app.cacheDir, "log").also { it.mkdirs() })
 
-        var report = CrashHandler.buildReportHeader()
-
-        report += "Logcat: \n\n"
-
-        logFile.writeText(report)
-
-        try {
-            Runtime.getRuntime().exec(arrayOf("logcat", "-d")).inputStream.use(
-                FileOutputStream(
-                    logFile, true
-                )
-            )
-            logFile.appendText("\n")
-        } catch (e: IOException) {
-            Logs.w(e)
-            logFile.appendText("Export logcat error: " + CrashHandler.formatThrowable(e))
-        }
-
-        logFile.appendText("\n")
-        logFile.appendBytes(getNekoLog(0))
+        val diagnostics = getNekoLog(0).toString(Charsets.UTF_8)
+            .replace(url, "<URL>")
+            .replace(credential) { "${it.groupValues[1]}<redacted>" }
+        logFile.writeText(CrashHandler.buildReportHeader() + "\nNekoBox log:\n\n" + diagnostics)
 
         context.startActivity(
             Intent.createChooser(
@@ -57,12 +43,11 @@ object SendLog {
         )
     }
 
-    // Get log bytes from neko.log
     fun getNekoLog(max: Long): ByteArray {
         return try {
             val file = File(
                 SagerNet.application.cacheDir,
-                "neko.log"
+                Libcore.nekoLogName()
             )
             val len = file.length()
             val stream = FileInputStream(file)

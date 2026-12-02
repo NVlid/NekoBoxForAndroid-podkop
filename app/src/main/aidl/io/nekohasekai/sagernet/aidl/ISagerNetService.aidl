@@ -1,5 +1,7 @@
 package io.nekohasekai.sagernet.aidl;
 
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import io.nekohasekai.sagernet.aidl.ISagerNetServiceCallback;
 
 interface ISagerNetService {
@@ -10,4 +12,5 @@ interface ISagerNetService {
   oneway void unregisterCallback(in ISagerNetServiceCallback cb);
 
   int urlTest();
+  ParcelFileDescriptor downloadSubscription(String link, String userAgent, out Bundle headers);
 }
