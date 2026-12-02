@@ -144,6 +144,7 @@
 <string name="direct_boot_aware_summary">Выбранная вами информация профиля будет менее защищена</string>
 <string name="direct_dns">Прямой DNS</string>
 <string name="disable">Отключить</string>
+<string name="dns_custom_server">Свой DNS…</string>
 <string name="dns_hosts">Перезапись домена</string>
 <string name="dns_routing_message">Разрешить домены в обходных маршрутах с помощью Direct DNS. Помните о потенциальных утечках DNS</string>
 <string name="document">Документы</string>
@@ -376,7 +377,7 @@
 <string name="quick_disable">Выключить</string>
 <string name="reboot_required">Не удалось запустить службу VPN. Возможно, вам потребуется перезагрузить устройство.</string>
 <string name="release_wake_lock">Отключить WakeLock</string>
-<string name="remote_dns">Удаленный DNS</string>
+<string name="remote_dns">Удалённый DNS</string>
 <string name="remove_duplicate">Удалить дубликаты серверов</string>
 <string name="reset_connections">Сбросить соединения</string>
 <string name="reset_settings">Восстановить настройки по умолчанию</string>

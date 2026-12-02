@@ -199,6 +199,45 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         globalCustomConfig.onPreferenceChangeListener = reloadListener
     }
 
+    override fun onDisplayPreferenceDialog(preference: Preference) {
+        if (preference !is EditTextPreference ||
+            (preference.key != Key.REMOTE_DNS && preference.key != Key.DIRECT_DNS)
+        ) {
+            super.onDisplayPreferenceDialog(preference)
+            return
+        }
+
+        val presets = listOf(
+            "Quad9 (DoT)" to getString(R.string.dns_default_server),
+            "Quad9 (DoH)" to "https://dns.quad9.net/dns-query",
+            "Cloudflare (DoH)" to "https://cloudflare-dns.com/dns-query",
+            "Google Public DNS (DoH)" to "https://dns.google/dns-query",
+            "AdGuard DNS (DoH)" to "https://dns.adguard-dns.com/dns-query",
+            "OpenDNS (DoH)" to "https://doh.opendns.com/dns-query",
+        )
+        val entries = presets.map { it.first } + getString(R.string.dns_custom_server)
+        val selected = presets.indexOfFirst { it.second == preference.text }
+
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(preference.title)
+            .setSingleChoiceItems(
+                entries.toTypedArray(), if (selected == -1) presets.size else selected
+            ) { dialog, index ->
+                dialog.dismiss()
+                val preset = presets.getOrNull(index)
+                if (preset == null) {
+                    super.onDisplayPreferenceDialog(preference)
+                } else {
+                    val address = preset.second
+                    if (address != preference.text && preference.callChangeListener(address)) {
+                        preference.text = address
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     override fun onResume() {
         super.onResume()
 
