@@ -41,7 +41,7 @@ fi
 popd
 
 # Write the core version, podkop-engine style:
-# `sing-box version` will print "1.14.4-pdk-r27-neko-1".
+# `sing-box version` will print the version set in get_source_env.sh.
 pushd sing-box
 perl -pi -e 's/var Version = "unknown"/var Version = "$ENV{CORE_VERSION}"/' constant/version.go
 popd

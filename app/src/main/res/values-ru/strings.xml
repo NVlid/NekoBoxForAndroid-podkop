@@ -116,6 +116,7 @@
 <string name="connection_test_tcp_ping_unavailable">TCPing недоступен</string>
 <string name="connection_test_testing">Тестирование…</string>
 <string name="connection_test_timeout">Тайм-аут</string>
+<string name="connection_test_network_changed">Сеть изменилась. Повторите проверку.</string>
 <string name="connection_test_unreachable">Недоступен</string>
 <string name="connection_test_url">URL-адрес проверки подключения</string>
 <string name="connection_test_url_test">URL Тест</string>
@@ -143,6 +144,7 @@
 <string name="direct_boot_aware_summary">Выбранная вами информация профиля будет менее защищена</string>
 <string name="direct_dns">Прямой DNS</string>
 <string name="disable">Отключить</string>
+<string name="dns_custom_server">Свой DNS…</string>
 <string name="dns_hosts">Перезапись домена</string>
 <string name="dns_routing_message">Разрешить домены в обходных маршрутах с помощью Direct DNS. Помните о потенциальных утечках DNS</string>
 <string name="document">Документы</string>
@@ -375,7 +377,7 @@
 <string name="quick_disable">Выключить</string>
 <string name="reboot_required">Не удалось запустить службу VPN. Возможно, вам потребуется перезагрузить устройство.</string>
 <string name="release_wake_lock">Отключить WakeLock</string>
-<string name="remote_dns">Удаленный DNS</string>
+<string name="remote_dns">Удалённый DNS</string>
 <string name="remove_duplicate">Удалить дубликаты серверов</string>
 <string name="reset_connections">Сбросить соединения</string>
 <string name="reset_settings">Восстановить настройки по умолчанию</string>
@@ -455,6 +457,8 @@
 <string name="ssh_private_key">Закрытый ключ</string>
 <string name="ssh_private_key_passphrase">Парольная фраза закрытого ключа</string>
 <string name="ssh_public_key">Открытый ключ</string>
+<string name="ssh_server_host_key">Ключ хоста SSH-сервера</string>
+<string name="ssh_server_host_key_required">Обязательное поле. Введите открытый ключ хоста сервера, полученный из доверенного источника.</string>
 <string name="standard">Стандарт</string>
 <string name="start">Старт</string>
 <string name="status_bar_notification_info_overflow">&gt;999</string>
@@ -510,6 +514,7 @@
 <string name="update_subscription_warning">Прокси-сервер не подключен, вы уверены, что хотите продолжить обновление?</string>
 <string name="update_when_connected_only">Обновлять только при подключении</string>
 <string name="update_when_connected_only_sum">Предотвратить утечку IP-адреса</string>
+<string name="subscription_proxy_unavailable">Активный прокси недоступен. Подписка не была загружена напрямую.</string>
 <string name="use_selector">Использовать селектор</string>
 <string name="username">Имя пользователя</string>
 <string name="username_opt">Имя пользователя (необязательно)</string>

@@ -35,8 +35,6 @@ class VpnService : BaseVpnService(),
 
     private var metered = false
 
-    override var upstreamInterfaceName: String? = null
-
     override suspend fun startProcesses() {
         DataStore.vpnService = this
         super.startProcesses() // launch proxy instance
@@ -201,9 +199,11 @@ class VpnService : BaseVpnService(),
 
     fun updateUnderlyingNetwork(builder: Builder? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            SagerNet.underlyingNetwork?.let {
-                builder?.setUnderlyingNetworks(arrayOf(SagerNet.underlyingNetwork))
-                    ?: setUnderlyingNetworks(arrayOf(SagerNet.underlyingNetwork))
+            val networks = SagerNet.underlyingNetwork?.let { arrayOf(it) }
+            if (builder != null) {
+                builder.setUnderlyingNetworks(networks)
+            } else if (conn != null) {
+                setUnderlyingNetworks(networks)
             }
         }
     }

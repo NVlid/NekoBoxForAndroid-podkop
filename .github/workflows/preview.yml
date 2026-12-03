@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Golang Status
         run: |
-          { find buildScript -type f -name '*.sh' ! -name assets.sh
+          { find buildScript -type f \( -name '*.sh' ! -name assets.sh -o -name '*.patch' \)
             find libcore -maxdepth 1 -type f -name '*.sh'; } | sort | xargs cat | sha1sum > golang_status
       - name: Libcore Status
         run: git ls-files libcore dnscat2 | xargs cat | sha1sum > libcore_status
@@ -79,7 +79,7 @@ jobs:
           java-version: '21'
       - name: Golang Status
         run: |
-          { find buildScript -type f -name '*.sh' ! -name assets.sh
+          { find buildScript -type f \( -name '*.sh' ! -name assets.sh -o -name '*.patch' \)
             find libcore -maxdepth 1 -type f -name '*.sh'; } | sort | xargs cat | sha1sum > golang_status
       - name: Libcore Status
         run: git ls-files libcore dnscat2 | xargs cat | sha1sum > libcore_status

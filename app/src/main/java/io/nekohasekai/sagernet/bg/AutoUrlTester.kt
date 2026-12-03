@@ -17,6 +17,7 @@ import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.readableMessage
 import io.nekohasekai.sagernet.plugin.PluginManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
@@ -65,6 +66,8 @@ object AutoUrlTester {
                             } catch (e: PluginManager.PluginNotFoundException) {
                                 profile.status = 2
                                 profile.error = e.readableMessage
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 profile.status = 3
                                 profile.error = e.readableMessage
@@ -75,9 +78,8 @@ object AutoUrlTester {
                 }
             }
 
-            val tested = results.toList()
+            val tested = ProfileManager.saveTestResults(results.toList())
             if (tested.isEmpty()) return
-            ProfileManager.updateProfile(tested)
             tested.map { it.groupId }.distinct().forEach { GroupManager.postReload(it) }
 
             if (DataStore.autoUrlTestEnabled && DataStore.autoSelectBestProfile) {
@@ -104,7 +106,7 @@ object AutoUrlTester {
         ProfileManager.postUpdate(previousId, true)
         ProfileManager.postUpdate(best.id, true)
         Logs.d("Auto URL test: selected ${best.displayName()} (${best.ping} ms)")
-        if (DataStore.serviceState.canStop) SagerNet.reloadService()
+        if (DataStore.serviceState.canStop) SagerNet.reloadService(switchProfile = true)
     }
 
     class UpdateTask(
@@ -112,7 +114,14 @@ object AutoUrlTester {
         params: WorkerParameters,
     ) : CoroutineWorker(appContext, params) {
         override suspend fun doWork(): Result {
-            runCatching { runTests() }.onFailure { Logs.w(it) }
+            try {
+                runTests()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                return Result.retry()
+            }
             return Result.success()
         }
     }

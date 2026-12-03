@@ -8,6 +8,7 @@ import io.nekohasekai.sagernet.CONNECTION_TEST_URL
 import io.nekohasekai.sagernet.GroupType
 import io.nekohasekai.sagernet.IPv6Mode
 import io.nekohasekai.sagernet.Key
+import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.TunImplementation
 import io.nekohasekai.sagernet.bg.BaseService
@@ -117,8 +118,10 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     var globalCustomConfig by configurationStore.string(Key.GLOBAL_CUSTOM_CONFIG) { "" }
 
-    var remoteDns by configurationStore.string(Key.REMOTE_DNS) { "https://dns.quad9.net/dns-query" }
-    var directDns by configurationStore.string(Key.DIRECT_DNS) { "https://doh.opendns.com/dns-query" }
+    private val defaultDns get() = SagerNet.application.getString(R.string.dns_default_server)
+    var remoteDns by configurationStore.string(Key.REMOTE_DNS) { defaultDns }
+    var directDns by configurationStore.string(Key.DIRECT_DNS) { defaultDns }
+    private var dnsDefaultsMigrated by configurationStore.boolean("dnsDefaultsMigrated")
     var enableDnsRouting by configurationStore.boolean(Key.ENABLE_DNS_ROUTING) { true }
     var enableFakeDns by configurationStore.boolean(Key.ENABLE_FAKEDNS) { true }
 
@@ -142,12 +145,25 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     }
 
     fun migrateBuiltInDefaults() {
-        if (routingDefaultsVersion >= 1) return
-        if (remoteDns == "https://dns.google/dns-query") {
-            remoteDns = "https://dns.quad9.net/dns-query"
-        }
-        if (directDns == "https://223.5.5.5/dns-query") {
-            directDns = "https://doh.opendns.com/dns-query"
+        if (dnsDefaultsMigrated) return
+        // Both the UI and VPN processes can start the migration.
+        PublicDatabase.instance.runInTransaction {
+            if (dnsDefaultsMigrated) return@runInTransaction
+
+            val usesLegacyRoutingDefaults = routingDefaultsVersion < 1
+            val savedRemoteDns = remoteDns
+            val savedDirectDns = directDns
+            if (savedRemoteDns == "https://dns.quad9.net/dns-query" ||
+                (usesLegacyRoutingDefaults && savedRemoteDns == "https://dns.google/dns-query")
+            ) {
+                remoteDns = defaultDns
+            }
+            if (savedDirectDns == "https://doh.opendns.com/dns-query" ||
+                (usesLegacyRoutingDefaults && savedDirectDns == "https://223.5.5.5/dns-query")
+            ) {
+                directDns = defaultDns
+            }
+            dnsDefaultsMigrated = true
         }
     }
 

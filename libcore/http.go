@@ -19,7 +19,6 @@ import (
 	"os"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/quic-go"
@@ -30,6 +29,12 @@ import (
 )
 
 var errFailConnectSocks5 = errors.New("fail connect socks5")
+
+const (
+	httpTimeout    = 60 * time.Second
+	connectTimeout = 5 * time.Second
+	headerTimeout  = 15 * time.Second
+)
 
 type HTTPClient interface {
 	RestrictedTLS()
@@ -57,6 +62,7 @@ type HTTPRequest interface {
 type HTTPResponse interface {
 	GetHeader(string) *StringBox
 	GetContent() ([]byte, error)
+	GetContentLimited(max int32) ([]byte, error)
 	GetContentString() (*StringBox, error)
 	WriteTo(path string) error
 }
@@ -73,12 +79,21 @@ type httpClient struct {
 	h1h2Client    http.Client
 	trySocks5     bool
 	tryH3Direct   bool
+	ctx           context.Context
 }
 
 func NewHttpClient() HTTPClient {
+	return newHTTPClient()
+}
+
+func newHTTPClient() *httpClient {
 	client := new(httpClient)
 	client.h1h2Client.Transport = &client.h1h2Transport
+	client.h1h2Client.Timeout = httpTimeout
+	client.h1h2Transport.DialContext = (&net.Dialer{Timeout: connectTimeout}).DialContext
 	client.h1h2Transport.TLSClientConfig = &client.tls
+	client.h1h2Transport.TLSHandshakeTimeout = headerTimeout
+	client.h1h2Transport.ResponseHeaderTimeout = headerTimeout
 	client.h1h2Transport.DisableKeepAlives = true
 	return client
 }
@@ -115,24 +130,28 @@ func (c *httpClient) PinnedSHA256(sumHex string) {
 }
 
 func (c *httpClient) TrySocks5(port int32) {
-	dialer := new(net.Dialer)
+	dialer := &net.Dialer{Timeout: connectTimeout}
 	c.h1h2Transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		for {
-			socksConn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
-			if err != nil {
-				if c.tryH3Direct {
-					return nil, errFailConnectSocks5
-				}
-				break
+		conn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
+		if err == nil {
+			deadline := time.Now().Add(connectTimeout)
+			if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+				deadline = limit
 			}
-			_, err = socks.ClientHandshake5(socksConn, socks5.CommandConnect, metadata.ParseSocksaddr(addr), "", "")
-			if err != nil {
-				if c.tryH3Direct {
-					return nil, errFailConnectSocks5
-				}
-				break
+			_ = conn.SetDeadline(deadline)
+			stop := context.AfterFunc(ctx, func() { conn.Close() })
+			_, err = socks.ClientHandshake5(conn, socks5.CommandConnect, metadata.ParseSocksaddr(addr), "", "")
+			if stop() && err == nil {
+				_ = conn.SetDeadline(time.Time{})
+				return conn, nil
 			}
-			return socksConn, err
+			conn.Close()
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if c.tryH3Direct {
+			return nil, fmt.Errorf("%w: %v", errFailConnectSocks5, err)
 		}
 		return dialer.DialContext(ctx, network, addr)
 	}
@@ -154,6 +173,9 @@ func (c *httpClient) NewRequest() HTTPRequest {
 		Method: "GET",
 		Header: http.Header{},
 	}
+	if c.ctx != nil {
+		req.request = *req.request.WithContext(c.ctx)
+	}
 	return req
 }
 
@@ -163,11 +185,12 @@ func (c *httpClient) Close() {
 
 type httpRequest struct {
 	*httpClient
-	request http.Request
+	request       http.Request
+	allowInsecure bool
 }
 
 func (r *httpRequest) AllowInsecure() {
-	r.tls.InsecureSkipVerify = true
+	r.allowInsecure = true
 }
 
 func (r *httpRequest) SetURL(link string) (err error) {
@@ -206,140 +229,138 @@ func (r *httpRequest) SetContentString(content string) {
 	r.SetContent([]byte(content))
 }
 
-func (r *httpRequest) Execute() (HTTPResponse, error) {
-	defer device.DeferPanicToError("http execute", func(err error) { log.Println(err) })
+func (r *httpRequest) Execute() (response HTTPResponse, err error) {
+	defer device.DeferPanicToError("http execute", func(recovered error) {
+		log.Println(recovered)
+		err = recovered
+	})
+	ctx, cancel := context.WithTimeout(r.request.Context(), httpTimeout)
+	defer func() {
+		if response == nil {
+			cancel()
+		}
+	}()
+	rawResponse, err := r.execute(r.request.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	rawResponse.Body = &cancelOnClose{ReadCloser: rawResponse.Body, cancel: cancel}
+	return checkHTTPResponse(rawResponse)
+}
+
+func (r *httpRequest) execute(request *http.Request) (*http.Response, error) {
 	// full direct
 	if r.tryH3Direct && !r.trySocks5 {
-		return r.doH3Direct()
+		return r.doH3Direct(request)
 	}
-	response, err := r.h1h2Client.Do(&r.request)
+	client := &r.h1h2Client
+	if r.allowInsecure {
+		// Isolate both the TLS configuration and the pool of authenticated connections.
+		transport := r.h1h2Transport.Clone()
+		transport.TLSClientConfig.InsecureSkipVerify = true
+		defer transport.CloseIdleConnections()
+		separateClient := *client
+		separateClient.Transport = transport
+		client = &separateClient
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		// trySocks5 && tryH3Direct
 		if r.tryH3Direct && errors.Is(err, errFailConnectSocks5) {
-			return r.doH3Direct()
+			return r.doH3Direct(request)
 		}
 		return nil, err
 	}
+	return response, nil
+}
+
+func checkHTTPResponse(response *http.Response) (HTTPResponse, error) {
 	httpResp := &httpResponse{Response: response}
 	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
 		return nil, errors.New(httpResp.errorString())
 	}
 	return httpResp, nil
 }
 
-type requestFunc func() (response *http.Response, err error)
-
-func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	successCh := make(chan *http.Response, 1)
-	var finalErr error
-	var failedCount atomic.Uint32
-	var successCount atomic.Uint32
-	var mu sync.Mutex
-
-	funcs := []requestFunc{
-		// Http(s) With Ech
-		func() (response *http.Response, err error) {
-			request := r.request.Clone(context.Background())
-			echClient := &http.Client{
-				Transport: &http.Transport{
-					DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-						var d net.Dialer
-						c, err := d.DialContext(ctx, network, addr)
-						if err != nil {
-							return c, err
-						}
-						domain := addr
-						if host, _, _ := net.SplitHostPort(addr); host != "" {
-							domain = host
-						}
-						echTls := ech.NewECHClientConfig(domain, &r.tls, gLocalDNSTransport)
-						return echTls.Client(ctx, c)
-					},
-					DisableKeepAlives: true,
-				},
-			}
-			return echClient.Do(request)
-		},
-		// H3 HTTPS
-		func() (response *http.Response, err error) {
-			request := r.request.Clone(context.Background())
-			h3Client := &http.Client{
-				Transport: &http3.Transport{
-					TLSClientConfig: r.tls.Clone(),
-					QUICConfig: &quic.Config{
-						MaxIdleTimeout: time.Second,
-					},
-				},
-			}
-			return h3Client.Do(request)
+func (r *httpRequest) doH3Direct(request *http.Request) (*http.Response, error) {
+	tlsConfig := r.tls.Clone()
+	tlsConfig.InsecureSkipVerify = r.allowInsecure
+	dialer := &net.Dialer{Timeout: connectTimeout}
+	tcpClient := &http.Client{
+		Timeout: httpTimeout,
+		Transport: &http.Transport{
+			DialContext: dialer.DialContext,
+			DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				ctx, cancel := context.WithTimeout(ctx, headerTimeout)
+				defer cancel()
+				conn, err := dialer.DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				domain, _, _ := net.SplitHostPort(addr)
+				var tlsConn *tls.Conn
+				if gLocalDNSTransport != nil {
+					echTLS := ech.NewECHClientConfig(domain, tlsConfig, gLocalDNSTransport)
+					tlsConn, err = echTLS.Client(ctx, conn)
+				} else {
+					config := tlsConfig.Clone()
+					config.ServerName = domain
+					tlsConn = tls.Client(conn, config)
+				}
+				if err == nil {
+					err = tlsConn.HandshakeContext(ctx)
+				}
+				if err != nil {
+					conn.Close()
+					return nil, err
+				}
+				return tlsConn, nil
+			},
+			DisableKeepAlives:     true,
+			ResponseHeaderTimeout: headerTimeout,
 		},
 	}
-
-	if r.request.URL.Scheme == "http" {
-		funcs = funcs[:1]
+	response, err := tcpClient.Do(request)
+	if err == nil {
+		return response, nil
 	}
-
-	for i, f := range funcs {
-		go func(f requestFunc) {
-			defer device.DeferPanicToError("http", func(err error) { log.Println(err) })
-			defer func() {
-				if successCount.Load() == 0 {
-					if failedCount.Add(1) >= uint32(len(funcs)) {
-						// 全部失败了
-						cancel()
-					}
-				}
-			}()
-
-			var t string
-			switch i {
-			case 0:
-				t = "http(s)"
-			case 1:
-				t = "h3"
-			}
-
-			// 执行HTTP请求
-			rsp, err := f()
-			if rsp == nil || err != nil {
-				mu.Lock()
-				finalErr = errors.Join(finalErr, fmt.Errorf("%s: %w", t, err))
-				mu.Unlock()
-				if rsp != nil && rsp.Body != nil {
-					rsp.Body.Close()
-				}
-				return
-			}
-
-			// 处理 HTTP 状态码
-			if rsp.StatusCode != http.StatusOK {
-				hr := &httpResponse{Response: rsp}
-				err = fmt.Errorf("%s: %s", t, hr.errorString())
-				mu.Lock()
-				finalErr = errors.Join(finalErr, err)
-				mu.Unlock()
-				return
-			}
-
-			select {
-			case successCh <- rsp:
-				// 第一个成功的请求，不要关闭 body
-				successCount.Add(1)
-			default:
-				rsp.Body.Close()
-			}
-		}(f)
+	// Only retry side-effect-free requests that have no body to replay.
+	if request.URL.Scheme != "https" || request.Method != http.MethodGet ||
+		request.Body != nil || request.Context().Err() != nil {
+		return nil, err
 	}
-
-	select {
-	case result := <-successCh:
-		return &httpResponse{Response: result}, nil
-	case <-ctx.Done():
-		return nil, finalErr
+	h3Transport := &http3.Transport{
+		TLSClientConfig: tlsConfig.Clone(),
+		QUICConfig:      &quic.Config{HandshakeIdleTimeout: connectTimeout, MaxIdleTimeout: headerTimeout},
 	}
+	h3Client := &http.Client{Transport: h3Transport, Timeout: httpTimeout}
+	response, h3Err := h3Client.Do(request)
+	if h3Err != nil {
+		h3Transport.Close()
+		return nil, errors.Join(err, h3Err)
+	}
+	response.Body = &http3ResponseBody{ReadCloser: response.Body, transport: h3Transport}
+	return response, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnClose) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
+}
+
+type http3ResponseBody struct {
+	io.ReadCloser
+	transport *http3.Transport
+}
+
+func (b *http3ResponseBody) Close() error {
+	return errors.Join(b.ReadCloser.Close(), b.transport.Close())
 }
 
 type httpResponse struct {
@@ -351,10 +372,11 @@ type httpResponse struct {
 }
 
 func (h *httpResponse) errorString() string {
-	content, err := h.getContentString()
+	body, err := io.ReadAll(io.LimitReader(h.Body, 101))
 	if err != nil {
 		return fmt.Sprint("HTTP ", h.Status)
 	}
+	content := string(body)
 	if len(content) > 100 {
 		content = content[:100] + " ..."
 	}
@@ -366,10 +388,29 @@ func (h *httpResponse) GetHeader(key string) *StringBox {
 }
 
 func (h *httpResponse) GetContent() ([]byte, error) {
+	return h.readContent(0)
+}
+
+func (h *httpResponse) GetContentLimited(max int32) ([]byte, error) {
+	return h.readContent(int64(max))
+}
+
+func (h *httpResponse) readContent(max int64) ([]byte, error) {
 	h.getContentOnce.Do(func() {
 		defer h.Body.Close()
-		h.content, h.contentError = io.ReadAll(h.Body)
+		var source io.Reader = h.Body
+		if max > 0 {
+			source = io.LimitReader(source, max+1)
+		}
+		h.content, h.contentError = io.ReadAll(source)
+		if max > 0 && int64(len(h.content)) > max {
+			h.content = nil
+			h.contentError = fmt.Errorf("HTTP response exceeds %d bytes", max)
+		}
 	})
+	if max > 0 && int64(len(h.content)) > max {
+		return nil, fmt.Errorf("HTTP response exceeds %d bytes", max)
+	}
 	return h.content, h.contentError
 }
 

@@ -68,7 +68,7 @@ class QuickToggleShortcut : Activity(), SagerConnection.Callback {
                     SagerNet.stopService()
                 } else {
                     DataStore.selectedProxy = profileId
-                    SagerNet.reloadService()
+                    SagerNet.reloadService(switchProfile = true)
                 }
             }
             state == BaseService.State.Stopped -> {
