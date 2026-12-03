@@ -91,6 +91,7 @@ import io.nekohasekai.sagernet.ui.profile.TrojanSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.TuicSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.VMessSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.WireGuardSettingsActivity
+import io.nekohasekai.sagernet.ui.profile.NativeWireGuardSettingsActivity
 import io.nekohasekai.sagernet.widget.QRCodeDialog
 import io.nekohasekai.sagernet.widget.UndoSnackbarManager
 import kotlinx.coroutines.CancellationException
@@ -428,9 +429,18 @@ class ConfigurationFragment @JvmOverloads constructor(
             R.id.action_new_ssh -> {
                 startActivity(Intent(requireActivity(), SSHSettingsActivity::class.java))
             }
+            R.id.action_new_dnscat2, R.id.action_new_sshuttle -> {
+                startActivity(Intent(requireActivity(), moe.matsuri.nb4a.proxy.tunnel.TunnelSettingsActivity::class.java).apply {
+                    putExtra("tunnelKind", if (item.itemId == R.id.action_new_sshuttle) 1 else 0)
+                })
+            }
 
             R.id.action_new_wg -> {
                 startActivity(Intent(requireActivity(), WireGuardSettingsActivity::class.java))
+            }
+
+            R.id.action_new_awg -> {
+                startActivity(Intent(requireActivity(), NativeWireGuardSettingsActivity::class.java))
             }
 
             R.id.action_new_shadowtls -> {

@@ -22,6 +22,12 @@ fun parseReserved(anyStr: String): List<Int>? {
 }
 
 fun buildSingBoxEndpointWireguardBean(bean: WireGuardBean): SingBoxOptions.Endpoint_WireGuardOptions {
+    bean.nativeConfig?.let {
+        val endpoint = parseNativeWireGuard(it, bean.amnezia).endpoint
+        // Subscription force-resolve rewrites the profile's primary address.
+        endpoint.peers.first().address = bean.serverAddress
+        return endpoint
+    }
     return SingBoxOptions.Endpoint_WireGuardOptions().apply {
         type = "wireguard"
         address = bean.localAddress.listByLineOrComma()

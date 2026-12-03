@@ -18,6 +18,9 @@ import io.nekohasekai.sagernet.fmt.v2ray.VMessBean
 import io.nekohasekai.sagernet.fmt.v2ray.isTLS
 import io.nekohasekai.sagernet.fmt.v2ray.setTLS
 import io.nekohasekai.sagernet.fmt.wireguard.WireGuardBean
+import io.nekohasekai.sagernet.fmt.wireguard.hasAmneziaWireGuardFields
+import io.nekohasekai.sagernet.fmt.wireguard.importNativeWireGuard
+import io.nekohasekai.sagernet.fmt.wireguard.parseAmneziaVpn
 import io.nekohasekai.sagernet.ktx.*
 import libcore.Libcore
 import moe.matsuri.nb4a.Protocols
@@ -219,7 +222,15 @@ object RawUpdater : GroupUpdater() {
 
     @Suppress("UNCHECKED_CAST")
     suspend fun parseRaw(text: String, fileName: String = ""): List<AbstractBean>? {
-
+        val trimmed = text.trim()
+        if (trimmed.startsWith("vpn://", ignoreCase = true) && trimmed.none(Char::isWhitespace)) {
+            return listOf(parseAmneziaVpn(trimmed))
+        }
+        if (text.lineSequence().any { it.trim().equals("[Interface]", ignoreCase = true) } &&
+            hasAmneziaWireGuardFields(text)
+        ) {
+            return listOf(importNativeWireGuard(text, fileName.removeSuffix(".conf")))
+        }
         val proxies = mutableListOf<AbstractBean>()
 
         if (text.contains("proxies:")) {
