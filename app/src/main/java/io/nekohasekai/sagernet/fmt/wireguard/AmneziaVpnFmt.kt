@@ -48,7 +48,7 @@ internal fun parseAmneziaVpn(link: String): AbstractBean {
         "Import an AmneziaVPN guest key, not a server administration key"
     }
     val defaultContainer = exported.text("defaultContainer")
-    val containers = exported.arr("containers").orEmpty().filter { it.isJsonObject }.map { it.asJsonObject }
+    val containers = exported.arr("containers")?.toList().orEmpty().filter { it.isJsonObject }.map { it.asJsonObject }
     val container = requireNotNull(
         if (defaultContainer.isBlank()) containers.singleOrNull()
         else containers.firstOrNull { it.text("container") == defaultContainer }
@@ -101,13 +101,13 @@ private fun wireGuardConfig(
     }
     val port = client.text("cascadePort").ifBlank { client.text("port").ifBlank { protocol.text("port") } }
     field("Endpoint", "${host.wrapIPV6Host()}:$port")
-    val allowed = client.arr("allowed_ips").orEmpty().filter { it.isJsonPrimitive }.map { it.asString }
+    val allowed = client.arr("allowed_ips")?.toList().orEmpty().filter { it.isJsonPrimitive }.map { it.asString }
     field("AllowedIPs", allowed.joinToString(", ").ifBlank { "0.0.0.0/0, ::/0" })
     field("PersistentKeepalive", client.text("persistent_keep_alive"))
 }
 
 private fun importAmneziaVless(config: JsonObject, name: String): VMessBean {
-    val outbounds = config.arr("outbounds").orEmpty().filter { it.isJsonObject }.map { it.asJsonObject }
+    val outbounds = config.arr("outbounds")?.toList().orEmpty().filter { it.isJsonObject }.map { it.asJsonObject }
     val outbound = requireNotNull(outbounds.singleOrNull { it.text("protocol") == "vless" }) {
         "Expected a standalone VLESS profile in the AmneziaVPN guest key"
     }
@@ -138,7 +138,7 @@ private fun importAmneziaVless(config: JsonObject, name: String): VMessBean {
         val tls = stream.obj(if (securityMode == "reality") "realitySettings" else "tlsSettings")
         sni = tls?.text("serverName").orEmpty()
         utlsFingerprint = tls?.text("fingerprint").orEmpty()
-        alpn = tls?.arr("alpn").orEmpty().joinToString(",") { it.asString }
+        alpn = tls?.arr("alpn")?.toList().orEmpty().joinToString(",") { it.asString }
         if (securityMode == "reality") {
             realityPubKey = tls?.text("publicKey").orEmpty().ifBlank { tls?.text("password").orEmpty() }
             require(realityPubKey.isNotEmpty()) { "Missing VLESS Reality public key" }
