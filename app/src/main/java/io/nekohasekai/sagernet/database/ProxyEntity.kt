@@ -95,6 +95,7 @@ data class ProxyEntity(
         const val TYPE_ANYTLS = 22
         const val TYPE_DNSCAT2 = 23
         const val TYPE_SSHUTTLE = 24
+        const val TYPE_AMNEZIAWG = 25
 
         const val TYPE_CONFIG = 998
         const val TYPE_NEKO = 999
@@ -175,7 +176,7 @@ data class ProxyEntity(
             TYPE_NAIVE -> naiveBean = KryoConverters.naiveDeserialize(byteArray)
             TYPE_HYSTERIA -> hysteriaBean = KryoConverters.hysteriaDeserialize(byteArray)
             TYPE_SSH -> sshBean = KryoConverters.sshDeserialize(byteArray)
-            TYPE_WG -> wgBean = KryoConverters.wireguardDeserialize(byteArray)
+            TYPE_WG, TYPE_AMNEZIAWG -> wgBean = KryoConverters.wireguardDeserialize(byteArray)
             TYPE_TUIC -> tuicBean = KryoConverters.tuicDeserialize(byteArray)
             TYPE_SHADOWTLS -> shadowTLSBean = KryoConverters.shadowTLSDeserialize(byteArray)
             TYPE_ANYTLS -> anyTLSBean = KryoConverters.anyTLSDeserialize(byteArray)
@@ -198,6 +199,7 @@ data class ProxyEntity(
         TYPE_HYSTERIA -> "Hysteria" + hysteriaBean!!.protocolVersion
         TYPE_SSH -> "SSH"
         TYPE_WG -> "WireGuard"
+        TYPE_AMNEZIAWG -> "AmneziaWG"
         TYPE_TUIC -> "TUIC"
         TYPE_SHADOWTLS -> "ShadowTLS"
         TYPE_ANYTLS -> "AnyTLS"
@@ -224,7 +226,7 @@ data class ProxyEntity(
             TYPE_NAIVE -> naiveBean
             TYPE_HYSTERIA -> hysteriaBean
             TYPE_SSH -> sshBean
-            TYPE_WG -> wgBean
+            TYPE_WG, TYPE_AMNEZIAWG -> wgBean
             TYPE_TUIC -> tuicBean
             TYPE_SHADOWTLS -> shadowTLSBean
             TYPE_ANYTLS -> anyTLSBean
@@ -432,7 +434,7 @@ data class ProxyEntity(
             }
 
             is WireGuardBean -> {
-                type = TYPE_WG
+                type = if (bean.amnezia) TYPE_AMNEZIAWG else TYPE_WG
                 wgBean = bean
             }
 
@@ -484,7 +486,9 @@ data class ProxyEntity(
                 TYPE_NAIVE -> NaiveSettingsActivity::class.java
                 TYPE_HYSTERIA -> HysteriaSettingsActivity::class.java
                 TYPE_SSH -> SSHSettingsActivity::class.java
-                TYPE_WG -> WireGuardSettingsActivity::class.java
+                TYPE_WG -> if (wgBean?.nativeConfig == null) WireGuardSettingsActivity::class.java
+                    else NativeWireGuardSettingsActivity::class.java
+                TYPE_AMNEZIAWG -> NativeWireGuardSettingsActivity::class.java
                 TYPE_TUIC -> TuicSettingsActivity::class.java
                 TYPE_SHADOWTLS -> ShadowTLSSettingsActivity::class.java
                 TYPE_ANYTLS -> AnyTLSSettingsActivity::class.java

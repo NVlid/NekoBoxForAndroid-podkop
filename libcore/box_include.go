@@ -3,6 +3,7 @@ package libcore
 import (
 	"context"
 
+	"libcore/amneziawg"
 	"libcore/dnscat2"
 	"libcore/sshuttle"
 
@@ -99,6 +100,7 @@ func nekoboxAndroidEndpointRegistry() *endpoint.Registry {
 	registry := endpoint.NewRegistry()
 
 	wireguard.RegisterEndpoint(registry)
+	amneziawg.RegisterEndpoint(registry)
 
 	return registry
 }

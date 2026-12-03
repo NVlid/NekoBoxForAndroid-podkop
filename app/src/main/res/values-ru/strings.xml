@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="wireguard_native_config">Конфигурация туннеля (.conf)</string>
 <string name="abc_search_hint">Введите запрос</string>
 <string name="abc_searchview_description_clear">Удалить запрос</string>
 <string name="abc_searchview_description_search">Поиск</string>

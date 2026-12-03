@@ -12,6 +12,7 @@ go 1.25.5
 
 require (
 	github.com/NVlid/NekoBoxForAndroid-podkop/dnscat2 v0.0.0
+	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116
 	filippo.io/age v1.3.1
 	github.com/anthropics/anthropic-sdk-go v1.26.0
 	github.com/anytls/sing-anytls v0.0.11

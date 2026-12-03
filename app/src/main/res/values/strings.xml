@@ -248,6 +248,8 @@
     <string name="tunnel_delay">Idle polling delay, ms (50–60000)</string>
     <string name="tunnel_python">Remote Python executable</string>
     <string name="action_wireguard" translatable="false">WireGuard</string>
+    <string name="action_amneziawg" translatable="false">AmneziaWG</string>
+    <string name="wireguard_native_config">Tunnel configuration (.conf)</string>
     <string name="action_tuic" translatable="false">TUIC</string>
     <string name="proxy_chain">Proxy Chain</string>
     <string name="custom_config">Custom Config</string>
