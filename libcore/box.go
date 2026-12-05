@@ -8,23 +8,20 @@ import (
 	"libcore/device"
 	"log"
 	"net"
-	"net/http"
 	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/matsuridayo/libneko/protect_server"
-	"github.com/matsuridayo/libneko/speedtest"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/experimental/v2rayapi"
 	"github.com/sagernet/sing-box/protocol/group"
 
 	box "github.com/sagernet/sing-box"
-	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/constant"
+	sblog "github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/service"
@@ -126,7 +123,16 @@ func newSingBoxInstance(config string, localTransport LocalDNSTransport, forTest
 		}
 		boxOptions.Options = options
 	} else {
-		boxOptions.PlatformLogWriter = boxPlatformLogWriter
+		level := sblog.LevelTrace
+		if options.Log != nil && options.Log.Level != "" {
+			parsed, err := sblog.ParseLevel(options.Log.Level)
+			if err != nil {
+				cancel()
+				return nil, fmt.Errorf("parse log level: %w", err)
+			}
+			level = parsed
+		}
+		boxOptions.PlatformLogWriter = &boxPlatformLogWriterWrapper{level: level}
 	}
 	instance, err := box.New(boxOptions)
 	if err != nil {
@@ -287,53 +293,6 @@ func (b *BoxInstance) NewProxyHttpClient() HTTPClient {
 		return outbound.DialContext(ctx, network, metadata.ParseSocksaddr(addr))
 	}
 	return client
-}
-
-func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err error) {
-	defer device.DeferPanicToError("box.UrlTest", func(err_ error) { err = err_ })
-	var connectionTracker adapter.ConnectionTracker
-	// test i
-	if i != nil {
-		if i.v2api != nil {
-			connectionTracker = i.v2api
-		}
-		return speedtest.UrlTest(createProxyHttpClient(i, connectionTracker), link, timeout, speedtest.UrlTestStandard_RTT)
-	}
-	// test direct
-	instance := mainInstance.Load()
-	if instance == nil {
-		return speedtest.UrlTest(createProxyHttpClient(nil, nil), link, timeout, speedtest.UrlTestStandard_RTT)
-	}
-	// test mainInstance
-	if instance.v2api != nil {
-		connectionTracker = instance.v2api
-	}
-	return speedtest.UrlTest(createProxyHttpClient(instance, connectionTracker), link, timeout, speedtest.UrlTestStandard_RTT)
-}
-
-// createProxyHttpClient replaces boxapi.CreateProxyHttpClient of sing-box
-// 1.12, removed upstream in 1.13. The requests are dialed through the
-// default outbound of the box, as the old boxapi did.
-func createProxyHttpClient(b *BoxInstance, _ adapter.ConnectionTracker) *http.Client {
-	transport := &http.Transport{
-		TLSHandshakeTimeout:   time.Second * 3,
-		ResponseHeaderTimeout: time.Second * 3,
-	}
-
-	if b != nil {
-		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			defOutboundTag := b.Outbound().Default().Tag()
-			conn, err := dialer.NewDetour(b.Outbound(), defOutboundTag, true).DialContext(ctx, network, metadata.ParseSocksaddr(addr))
-			if err != nil {
-				return nil, err
-			}
-			return conn, nil
-		}
-	}
-
-	return &http.Client{
-		Transport: transport,
-	}
 }
 
 var protectCloser io.Closer

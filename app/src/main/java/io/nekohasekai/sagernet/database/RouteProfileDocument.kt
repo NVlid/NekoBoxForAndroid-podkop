@@ -173,7 +173,7 @@ internal object RouteProfileDocument {
 
     private val throneFields = setOf(
         "name", "type", "disabled", "outbound", "action", "domain", "domain_suffix", "domain_keyword",
-        "domain_regex", "ip_cidr", "ip_is_private", "rule_set", "port", "port_range",
+        "domain_regex", "ip_cidr", "ip_is_private", "rule_set", "geoip", "geosite", "port", "port_range",
         "source_port", "source_port_range", "source_ip_cidr", "protocol", "network", "package_name",
     )
 
@@ -188,15 +188,16 @@ internal object RouteProfileDocument {
         require(action in setOf("route", "reject")) { "Unsupported routing action: $action" }
         val ruleSets = rule.values("rule_set").map { tag ->
             when {
-                tag == "geosite-ru-blocked" -> SrsRuleSets.RU_BLOCKED_GEOSITE
-                tag == "geoip-ru-blocked" -> SrsRuleSets.RU_BLOCKED_GEOIP
+                tag.startsWith("geosite:") || tag.startsWith("geoip:") -> tag
                 tag.startsWith("geosite-") -> "geosite:${tag.removePrefix("geosite-")}"
                 tag.startsWith("geoip-") -> "geoip:${tag.removePrefix("geoip-")}"
                 SrsRuleSets.defaults.any { it.tag == SrsRuleSets.PREFIX + tag } -> SrsRuleSets.PREFIX + tag
+                ThroneRuleSets.urlOf(tag) != null -> SrsRuleSets.PREFIX + tag
                 tag.toHttpUrlOrNull()?.let { it.isHttps && it.encodedPath.endsWith(".srs") } == true -> SrsRuleSets.PREFIX + tag
                 else -> error("Unrecognized rule set: $tag")
             }
-        }
+        } + rule.values("geosite").map { "geosite:${it.removePrefix("geosite:")}" } +
+            rule.values("geoip").map { "geoip:${it.removePrefix("geoip:")}" }
         val networks = rule.values("network")
         require(networks.size <= 1) { "Multiple networks in one rule are unsupported" }
         val (ipRuleSets, domainRuleSets) = ruleSets.partition {

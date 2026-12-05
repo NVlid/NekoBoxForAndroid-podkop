@@ -160,13 +160,14 @@ fun buildConfig(
     val bind = if (!forTest && DataStore.allowAccess) "0.0.0.0" else LOCALHOST
     val remoteDns = (routing?.profile?.remoteDns ?: DataStore.remoteDns).split("\n")
         .mapNotNull { dns -> dns.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } }
-    val directDNS = (routing?.profile?.directDns ?: DataStore.directDns).split("\n")
+    val routeProfile = if (forTest) RouteProfiles.active() else routing?.profile
+    val directDNS = (routeProfile?.directDns ?: DataStore.directDns).split("\n")
         .mapNotNull { dns -> dns.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } }
     val enableDnsRouting = DataStore.enableDnsRouting
     val useFakeDns = DataStore.enableFakeDns && !forTest
     val needSniff = DataStore.trafficSniffing > 0
     val externalIndexMap = ArrayList<IndexEntity>()
-    val ipv6Mode = if (forTest) IPv6Mode.ENABLE else DataStore.ipv6Mode
+    val ipv6Mode = DataStore.ipv6Mode
 
     fun genDomainStrategy(noAsIs: Boolean): String {
         return when {

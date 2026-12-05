@@ -9,21 +9,33 @@ import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 import android.text.style.ForegroundColorSpan
 import android.view.MenuItem
 import android.view.View
-import android.view.ViewGroup
 import androidx.appcompat.widget.Toolbar
 import androidx.core.view.ViewCompat
 import androidx.core.view.doOnLayout
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.databinding.LayoutLogcatBinding
-import io.nekohasekai.sagernet.ktx.*
+import io.nekohasekai.sagernet.ktx.readableMessage
+import io.nekohasekai.sagernet.ktx.snackbar
 import io.nekohasekai.sagernet.widget.ListListener
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import libcore.Libcore
 import moe.matsuri.nb4a.utils.SendLog
+import java.io.IOException
 
 class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
     Toolbar.OnMenuItemClickListener {
 
-    lateinit var binding: LayoutLogcatBinding
+    private val refresh = Channel<Unit>(Channel.CONFLATED)
 
     @SuppressLint("RestrictedApi", "WrongConstant")
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -33,7 +45,7 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
         toolbar.inflateMenu(R.menu.logcat_menu)
         toolbar.setOnMenuItemClickListener(this)
 
-        binding = LayoutLogcatBinding.bind(view)
+        val binding = LayoutLogcatBinding.bind(view)
 
         if (Build.VERSION.SDK_INT >= 23) {
             binding.textview.breakStrategy = 0 // simple
@@ -41,7 +53,28 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root, ListListener)
 
-        reloadSession()
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var previous: String? = null
+                while (isActive) {
+                    val emptyText = getString(
+                        if (DataStore.logLevel == 0) R.string.logcat_disabled else R.string.logcat_empty
+                    )
+                    val text = withContext(Dispatchers.IO) {
+                        try {
+                            SendLog.getNekoLog(50 * 1024).ifEmpty { emptyText }
+                        } catch (e: IOException) {
+                            e.readableMessage
+                        }
+                    }
+                    if (text != previous) {
+                        showLog(binding, text)
+                        previous = text
+                    }
+                    withTimeoutOrNull(1000) { refresh.receive() }
+                }
+            }
+        }
     }
 
     private fun getColorForLine(line: String): ForegroundColorSpan {
@@ -62,55 +95,48 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
         return color
     }
 
-    private fun reloadSession() {
-        val span = SpannableString(
-            String(SendLog.getNekoLog(50 * 1024))
-        )
+    private fun showLog(binding: LayoutLogcatBinding, text: String) {
+        val scrollToEnd = !binding.scroolview.canScrollVertically(1)
+        val span = SpannableString(text)
         var offset = 0
-        for (line in span.lines()) {
-            val color = getColorForLine(line)
-            span.setSpan(
-                color, offset, offset + line.length, SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+        for (line in text.splitToSequence('\n')) {
+            if (line.isNotEmpty()) {
+                span.setSpan(getColorForLine(line), offset, offset + line.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             offset += line.length + 1
         }
         binding.textview.text = span
-        binding.textview.clearFocus()
-        // 等 textview 完成最终 layout 再滚动到底部
-        binding.textview.doOnLayout {
-            binding.scroolview.scrollTo(0, binding.textview.height)
+        if (scrollToEnd) {
+            binding.scroolview.doOnLayout {
+                binding.scroolview.scrollTo(0, binding.textview.height)
+            }
         }
     }
 
     override fun onMenuItemClick(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_clear_logcat -> {
-                runOnDefaultDispatcher {
-                    try {
-                        Libcore.nekoLogClear()
-                        Runtime.getRuntime().exec("/system/bin/logcat -c")
-                    } catch (e: Exception) {
-                        onMainDispatcher {
-                            snackbar(e.readableMessage).show()
-                        }
-                        return@runOnDefaultDispatcher
-                    }
-                    onMainDispatcher {
-                        binding.textview.text = ""
-                    }
+                viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { Libcore.nekoLogClear() }
+                    refresh.trySend(Unit)
                 }
-
             }
 
             R.id.action_send_logcat -> {
                 val context = requireContext()
-                runOnDefaultDispatcher {
-                    SendLog.sendLog(context, "NB4A")
+                viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { SendLog.sendLog(context, "NB4A") }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        snackbar(e.readableMessage).show()
+                    }
                 }
             }
 
             R.id.action_refresh -> {
-                reloadSession()
+                refresh.trySend(Unit)
             }
         }
         return true

@@ -11,6 +11,8 @@ import io.nekohasekai.sagernet.utils.CrashHandler
 import libcore.Libcore
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.IOException
 
 object SendLog {
     private val url = Regex("""[a-z][a-z0-9+.-]*://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
@@ -25,7 +27,11 @@ object SendLog {
             ".log",
             File(app.cacheDir, "log").also { it.mkdirs() })
 
-        val diagnostics = getNekoLog(0).toString(Charsets.UTF_8)
+        val diagnostics = try {
+            getNekoLog(0)
+        } catch (e: IOException) {
+            e.stackTraceToString()
+        }
             .replace(url, "<URL>")
             .replace(credential) { "${it.groupValues[1]}<redacted>" }
         logFile.writeText(CrashHandler.buildReportHeader() + "\nNekoBox log:\n\n" + diagnostics)
@@ -43,20 +49,19 @@ object SendLog {
         )
     }
 
-    fun getNekoLog(max: Long): ByteArray {
-        return try {
-            val file = File(
-                SagerNet.application.cacheDir,
-                Libcore.nekoLogName()
-            )
-            val len = file.length()
-            val stream = FileInputStream(file)
-            if (max in 1 until len) {
-                stream.skip(len - max) // TODO string?
-            }
-            stream.use { it.readBytes() }
-        } catch (e: Exception) {
-            e.stackTraceToString().toByteArray()
+    fun getNekoLog(max: Int): String {
+        val file = File(SagerNet.application.cacheDir, Libcore.nekoLogName())
+        val stream = try {
+            FileInputStream(file)
+        } catch (e: FileNotFoundException) {
+            if (!file.exists()) return ""
+            throw e
+        }
+        return stream.use {
+            val offset = if (max > 0) (it.channel.size() - max).coerceAtLeast(0) else 0
+            it.channel.position(offset)
+            val text = it.readBytes().toString(Charsets.UTF_8)
+            if (offset > 0) text.substringAfter('\n', text) else text
         }
     }
 }

@@ -3,6 +3,7 @@ package moe.matsuri.nb4a
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.SrsRuleSets
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.ThroneRuleSets
 import moe.matsuri.nb4a.SingBoxOptions.RuleSet
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
@@ -79,7 +80,8 @@ fun generateRuleSet(ruleSetString: List<String>, ruleSet: MutableList<RuleSet>) 
         when {
             it.startsWith(SrsRuleSets.PREFIX) -> {
                 val defaultAsset = SrsRuleSets.defaults.find { asset -> asset.tag == it }
-                val configuredPath = defaultAsset?.fileName ?: it.removePrefix(SrsRuleSets.PREFIX)
+                val name = it.removePrefix(SrsRuleSets.PREFIX)
+                val configuredPath = defaultAsset?.fileName ?: ThroneRuleSets.urlOf(name) ?: name
                 val remote = configuredPath.toHttpUrlOrNull()?.takeIf {
                     it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.encodedPath.endsWith(".srs")
                 }
@@ -117,13 +119,19 @@ fun generateRuleSet(ruleSetString: List<String>, ruleSet: MutableList<RuleSet>) 
             it.startsWith("geoip:") || it.startsWith("geosite:") -> {
                 val (kind, code) = it.split(':', limit = 2)
                 val assets = SagerNet.application.externalAssets
-                val localSrs = File(assets, "$kind-$code.srs")
+                val name = "$kind-$code"
+                val localSrs = File(assets, "$name.srs")
+                val catalogUrl = ThroneRuleSets.urlOf(name)
                 ruleSet.add(RuleSet().apply {
                     tag = it
                     format = "binary"
                     if (code.matches(legacyRuleSetCode) && localSrs.isFile) {
                         type = "local"
                         path = localSrs.absolutePath
+                    } else if (catalogUrl != null) {
+                        type = "remote"
+                        url = catalogUrl
+                        _hack_config_map["http_client"] = mapOf("detour" to "proxy")
                     } else if (File(assets, "$kind.db").isFile || !code.matches(legacyRuleSetCode)) {
                         // Keep compatibility with databases already installed by the user.
                         type = "local"

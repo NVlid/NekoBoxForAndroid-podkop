@@ -30,7 +30,9 @@ func NekoLogName() string {
 }
 
 func NekoLogClear() {
-	neko_log.LogWriter.Truncate()
+	if writer := neko_log.LogWriter; writer != nil {
+		writer.Truncate()
+	}
 }
 
 func ForceGc() {

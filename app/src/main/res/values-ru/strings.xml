@@ -292,6 +292,8 @@
 <string name="license">Лицензия</string>
 <string name="lines">%d строк</string>
 <string name="log_level">Тип журнала</string>
+<string name="logcat_empty">В журнале пока нет записей.</string>
+<string name="logcat_disabled">Журнал отключён. Чтобы включить его, выберите уровень в настройках диагностики.</string>
 <string name="log_level_help">Удерживайте для настройки размера буфера.</string>
 <string name="logcat">Экспорт отладочной информации</string>
 <string name="mal_close">Закрыть</string>

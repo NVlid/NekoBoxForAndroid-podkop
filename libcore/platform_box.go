@@ -227,15 +227,20 @@ func (w *boxPlatformInterfaceWrapper) CreateBridge(options adapter.BridgeOptions
 // 日志
 
 type boxPlatformLogWriterWrapper struct {
+	level sblog.Level
 }
 
-var boxPlatformLogWriter sblog.PlatformWriter = &boxPlatformLogWriterWrapper{}
+func (w *boxPlatformLogWriterWrapper) Level() sblog.Level { return w.level }
 
 func (w *boxPlatformLogWriterWrapper) DisableColors() bool { return true }
 
-func (w *boxPlatformLogWriterWrapper) WriteMessage(level uint8, message string) {
+func (w *boxPlatformLogWriterWrapper) WriteMessage(_ sblog.Level, message string) {
+	writer := neko_log.LogWriter
+	if writer == nil {
+		return
+	}
 	if !strings.HasSuffix(message, "\n") {
 		message += "\n"
 	}
-	neko_log.LogWriter.Write([]byte(message))
+	writer.Write([]byte(message))
 }

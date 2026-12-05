@@ -1,6 +1,7 @@
 package io.nekohasekai.sagernet
 
-const val CONNECTION_TEST_URL = "http://cp.cloudflare.com/"
+const val CONNECTION_TEST_URL = "https://www.gstatic.com/generate_204"
+const val URL_TEST_TIMEOUT_MS = 5000
 
 object Key {
 

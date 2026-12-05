@@ -129,7 +129,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var defaultRoute by configurationStore.string(Key.DEFAULT_ROUTE) { "direct" }
     var activeRouteProfile by configurationStore.long(RouteProfile.ACTIVE_KEY) { RouteProfile.DEFAULT_ID }
     var routingDefaultsVersion by configurationStore.int("routingDefaultsVersion") { 0 }
-    var logLevel by configurationStore.stringToInt(Key.LOG_LEVEL)
+    var logLevel by configurationStore.stringToInt(Key.LOG_LEVEL) { 2 }
     var logBufSize by configurationStore.int(Key.LOG_BUF_SIZE) { 0 }
     var acquireWakeLock by configurationStore.boolean(Key.ACQUIRE_WAKE_LOCK)
 
