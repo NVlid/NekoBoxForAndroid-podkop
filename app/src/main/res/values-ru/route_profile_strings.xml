@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_active_profile">Активный профиль маршрутизации</string>
+    <string name="route_profile_actions">Действия с профилем маршрутизации</string>
+    <string name="route_profile_settings">Настройки профиля и DNS</string>
+    <string name="route_profile_summary">По умолчанию: %1$s · %2$s</string>
+    <string name="route_remote_auto">Удалённый · автообновление включено</string>
+    <string name="route_remote_manual">Удалённый · автообновление выключено</string>
+    <string name="route_refresh_profile">Обновить этот профиль</string>
+    <string name="route_no_remote_profiles">Нет удалённых профилей маршрутизации для обновления</string>
+    <string name="route_profile_import_success">Профиль маршрутизации импортирован</string>
+    <string name="route_profile_missing">Этот профиль маршрутизации больше не существует</string>
+    <string name="route_remote_link_invalid">В ссылке нет допустимых URL профилей маршрутизации</string>
+    <string name="route_no_rules">Нажмите «+», чтобы добавить правило маршрутизации.</string>
+    <plurals name="route_rule_count">
+        <item quantity="one">%d правило</item>
+        <item quantity="few">%d правила</item>
+        <item quantity="many">%d правил</item>
+        <item quantity="other">%d правила</item>
+    </plurals>
+</resources>

@@ -1,5 +1,7 @@
 # Адаптация интерфейса ThroneForAndroid
 
+Повторный перенос вкладки «Маршруты» для 1.6 описан в [отдельном отчёте](THRONE-ROUTES-1.6.md).
+
 - Ветка: [`feature/dnscat2-sshuttle`](https://github.com/NVlid/NekoBoxForAndroid-podkop/tree/feature/dnscat2-sshuttle).
 - Источник интерфейса: [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid). Ссылки на проект добавлены в `README.md` и в «О приложении».
 - Коммиты: [`e8c3722`](https://github.com/NVlid/NekoBoxForAndroid-podkop/commit/e8c3722) — меню настроек; [`7e057b1`](https://github.com/NVlid/NekoBoxForAndroid-podkop/commit/7e057b1) — маршруты, карточка подписки и пинг.

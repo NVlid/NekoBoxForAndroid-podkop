@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/action_copy_route_profile"
+        android:title="@string/route_copy_profile" />
+    <item
+        android:id="@+id/action_share_route_profile"
+        android:title="@string/route_share_profile" />
+    <item
+        android:id="@+id/action_refresh_route_profile"
+        android:title="@string/route_refresh_profile" />
+    <item
+        android:id="@+id/action_delete_route_profile"
+        android:title="@string/route_delete_profile" />
+</menu>

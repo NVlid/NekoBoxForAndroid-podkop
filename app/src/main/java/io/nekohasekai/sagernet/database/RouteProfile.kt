@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.database
 
 import androidx.room.Dao
 import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.PrimaryKey
@@ -10,6 +11,7 @@ import androidx.room.Update
 import androidx.room.withTransaction
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.ktx.app
+import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,6 +36,18 @@ data class RouteProfile(
         @Query("SELECT * FROM route_profiles WHERE id = :id")
         fun get(id: Long): RouteProfile?
 
+        @Query("SELECT * FROM route_profiles WHERE id = :id")
+        fun observe(id: Long): Flow<RouteProfile?>
+
+        @Query("""
+            SELECT route_profiles.*, COALESCE(counts.ruleCount, 0) AS ruleCount
+            FROM route_profiles
+            LEFT JOIN (SELECT routeProfileId, COUNT(*) AS ruleCount FROM rules GROUP BY routeProfileId) AS counts
+                ON counts.routeProfileId = route_profiles.id
+            ORDER BY route_profiles.id
+        """)
+        fun observeSummaries(): Flow<List<RouteProfiles.Summary>>
+
         @Query("INSERT OR IGNORE INTO route_profiles (id, name) VALUES (1, '')")
         fun ensureDefault()
 
@@ -42,6 +56,12 @@ data class RouteProfile(
 
         @Update
         fun update(profile: RouteProfile)
+
+        @Query("UPDATE route_profiles SET name = :name, remoteDns = :remoteDns, directDns = :directDns, autoUpdate = :autoUpdate WHERE id = :id")
+        fun updateSettings(id: Long, name: String, remoteDns: String?, directDns: String?, autoUpdate: Boolean)
+
+        @Query("UPDATE route_profiles SET defaultRoute = :outbound WHERE id = :id")
+        fun updateDefaultRoute(id: Long, outbound: String)
 
         @Query("DELETE FROM route_profiles WHERE id = :id")
         fun delete(id: Long)
@@ -60,11 +80,18 @@ object RouteProfiles {
     private val store get() = SagerDatabase.instance.routeProfiles()
 
     data class Snapshot(val profile: RouteProfile, val rules: List<RuleEntity>)
+    data class Summary(@Embedded val profile: RouteProfile, val ruleCount: Int)
 
     fun all(): List<RouteProfile> {
         store.ensureDefault()
         return store.all()
     }
+
+    fun observeSummaries() = store.observeSummaries()
+
+    fun observe(id: Long) = store.observe(id)
+
+    fun ensureDefault() = store.ensureDefault()
 
     fun active(): RouteProfile =
         store.get(DataStore.activeRouteProfile) ?: store.get(RouteProfile.DEFAULT_ID)
@@ -75,11 +102,17 @@ object RouteProfiles {
         Snapshot(profile, SagerDatabase.rulesDao.enabledRules(profile.id))
     }
 
-    suspend fun create(profile: RouteProfile, copyFrom: Long? = null): Long = SagerDatabase.instance.withTransaction {
+    suspend fun create(name: String, copyFrom: Long? = null): Long? = SagerDatabase.instance.withTransaction {
         store.ensureDefault()
-        val id = store.insert(profile.copy(id = 0))
-        if (copyFrom != null) {
-            SagerDatabase.rulesDao.insert(SagerDatabase.rulesDao.rulesForProfile(copyFrom).map {
+        val source = copyFrom?.let { store.get(it) ?: return@withTransaction null }
+        val id = store.insert(RouteProfile(
+            name = name,
+            defaultRoute = source?.defaultRoute ?: DataStore.defaultRoute,
+            remoteDns = source?.remoteDns,
+            directDns = source?.directDns,
+        ))
+        if (source != null) {
+            SagerDatabase.rulesDao.insert(SagerDatabase.rulesDao.rulesForProfile(source.id).map {
                 it.copy(id = 0, routeProfileId = id)
             })
         }
@@ -91,15 +124,15 @@ object RouteProfiles {
         rules: List<RuleEntity>,
         replaceId: Long? = null,
         automatic: Boolean = false,
-    ): Long =
+    ): Long? =
         SagerDatabase.instance.withTransaction {
             store.ensureDefault()
             val id = if (replaceId == null) {
                 store.insert(profile.copy(id = 0))
             } else {
-                val current = store.get(replaceId) ?: return@withTransaction replaceId
+                val current = store.get(replaceId) ?: return@withTransaction null
                 check(current.sourceUrl != null && current.sourceUrl == profile.sourceUrl)
-                if (automatic && !current.autoUpdate) return@withTransaction replaceId
+                if (automatic && !current.autoUpdate) return@withTransaction null
                 store.update(profile.copy(id = replaceId, name = current.name, autoUpdate = current.autoUpdate))
                 SagerDatabase.rulesDao.deleteProfileRules(replaceId)
                 replaceId
@@ -110,9 +143,13 @@ object RouteProfiles {
             id
         }
 
-    fun update(profile: RouteProfile) {
-        store.ensureDefault()
-        store.update(profile)
+    fun updateSettings(profile: RouteProfile) {
+        store.updateSettings(profile.id, profile.name, profile.remoteDns, profile.directDns, profile.autoUpdate)
+    }
+
+    fun updateDefaultRoute(id: Long, outbound: String) {
+        store.updateDefaultRoute(id, outbound)
+        if (id == RouteProfile.DEFAULT_ID) DataStore.defaultRoute = outbound
     }
 
     suspend fun delete(profile: RouteProfile) {

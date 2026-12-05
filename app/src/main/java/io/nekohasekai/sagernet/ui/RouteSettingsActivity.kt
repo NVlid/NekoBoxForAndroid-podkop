@@ -200,10 +200,14 @@ class RouteSettingsActivity(
         override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
             setTitle(R.string.delete_route_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
+                val activity = requireActivity()
                 runOnDefaultDispatcher {
                     ProfileManager.deleteRule(arg.ruleId)
+                    onMainDispatcher {
+                        activity.setResult(RESULT_OK)
+                        activity.finish()
+                    }
                 }
-                requireActivity().finish()
             }
             setNegativeButton(R.string.no, null)
         }
@@ -270,13 +274,9 @@ class RouteSettingsActivity(
 
         val editingId = DataStore.editingId
         if (editingId == 0L) {
-            if (intent.hasExtra(EXTRA_PACKAGE_NAME)) {
-                setResult(RESULT_OK, Intent())
-            }
-
+            val profileId = intent.getLongExtra(EXTRA_ROUTE_PROFILE_ID, RouteProfiles.active().id)
             ProfileManager.createRule(
-                RuleEntity(routeProfileId = intent.getLongExtra(EXTRA_ROUTE_PROFILE_ID, RouteProfiles.active().id))
-                    .apply { serialize() }
+                RuleEntity(routeProfileId = profileId).apply { serialize() }
             )
         } else {
             val entity = SagerDatabase.rulesDao.getById(DataStore.editingId)
@@ -286,7 +286,10 @@ class RouteSettingsActivity(
             }
             ProfileManager.updateRule(entity.apply { serialize() })
         }
-        finish()
+        onMainDispatcher {
+            setResult(RESULT_OK, Intent())
+            finish()
+        }
 
     }
 

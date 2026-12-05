@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_active_profile">Active routing profile</string>
+    <string name="route_profile_actions">Routing profile actions</string>
+    <string name="route_profile_settings">Profile settings and DNS</string>
+    <string name="route_profile_summary">Default: %1$s · %2$s</string>
+    <string name="route_remote_auto">Remote · automatic updates on</string>
+    <string name="route_remote_manual">Remote · automatic updates off</string>
+    <string name="route_refresh_profile">Update this profile</string>
+    <string name="route_no_remote_profiles">There are no remote routing profiles to update</string>
+    <string name="route_profile_import_success">Routing profile imported</string>
+    <string name="route_profile_missing">This routing profile no longer exists</string>
+    <string name="route_remote_link_invalid">No valid routing profile URLs in this link</string>
+    <string name="route_no_rules">Use + to add a routing rule.</string>
+    <plurals name="route_rule_count">
+        <item quantity="one">%d rule</item>
+        <item quantity="other">%d rules</item>
+    </plurals>
+</resources>

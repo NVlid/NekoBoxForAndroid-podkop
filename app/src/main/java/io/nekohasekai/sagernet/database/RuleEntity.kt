@@ -4,6 +4,7 @@ import android.os.Parcelable
 import androidx.room.*
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.ktx.app
+import kotlinx.coroutines.flow.Flow
 import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 
@@ -77,6 +78,9 @@ data class RuleEntity(
 
         @Query("SELECT * FROM rules WHERE routeProfileId = :profileId ORDER BY userOrder, id")
         fun rulesForProfile(profileId: Long): List<RuleEntity>
+
+        @Query("SELECT * FROM rules WHERE routeProfileId = :profileId ORDER BY userOrder, id")
+        fun observeRules(profileId: Long): Flow<List<RuleEntity>>
 
         @Query("SELECT * FROM rules WHERE routeProfileId = :profileId AND enabled = 1 ORDER BY userOrder, id")
         fun enabledRules(profileId: Long): List<RuleEntity>

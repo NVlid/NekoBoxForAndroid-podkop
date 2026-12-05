@@ -44,13 +44,23 @@ internal object RouteProfileDocument {
 
     fun catalog(country: String): List<RemoteEntry> {
         require(country.matches(Regex("[A-Za-z0-9_]+")))
-        val text = fetch("${CATALOG_RAW}Profile_$country").trim()
-        require(text.startsWith(THRONE_REMOTE_LINK, true)) { "Invalid routing profile catalog" }
-        return Base64.decode(text.drop(THRONE_REMOTE_LINK.length), Base64.URL_SAFE).decodeToString()
+        val entries = remoteEntries(fetch("${CATALOG_RAW}Profile_$country"))
+        requireNotNull(entries) { "Invalid routing profile catalog" }
+        return entries.filter { it.url.startsWith(CATALOG_RAW) }
+    }
+
+    /** Adapted from RouteShare.fromRemoteRoutesLink in ThroneForAndroid. */
+    fun remoteEntries(text: String): List<RemoteEntry>? {
+        val input = text.trim()
+        if (!input.startsWith(THRONE_REMOTE_LINK, ignoreCase = true)) return null
+        require(input.length <= MAX_BYTES * 2) { "Routing profile link is too large" }
+        val payload = input.drop(THRONE_REMOTE_LINK.length).replace('-', '+').replace('_', '/')
+        return Base64.decode(payload, Base64.DEFAULT).decodeToString()
             .lineSequence()
             .mapNotNull { it.trim().toHttpUrlOrNull() }
-            .filter { it.toString().startsWith(CATALOG_RAW) }
-            .map { RemoteEntry(it.fragment ?: it.pathSegments.last(), it.toString()) }
+            .filter { it.username.isEmpty() && it.password.isEmpty() }
+            .map { RemoteEntry(it.fragment?.takeIf(String::isNotBlank) ?: it.host, it.toString()) }
+            .distinctBy { it.url }
             .toList()
     }
 

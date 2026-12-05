@@ -1,6 +1,9 @@
 package io.nekohasekai.sagernet.ui
 
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.MenuItem
 import android.view.View
@@ -8,11 +11,16 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
-import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
 import androidx.core.view.ViewCompat
-import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Key
@@ -25,245 +33,130 @@ import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.RouteProfile
 import io.nekohasekai.sagernet.database.RouteProfileDocument
 import io.nekohasekai.sagernet.database.RouteProfiles
-import io.nekohasekai.sagernet.database.RuleEntity
 import io.nekohasekai.sagernet.database.SagerDatabase
-import io.nekohasekai.sagernet.databinding.LayoutRouteItemBinding
+import io.nekohasekai.sagernet.databinding.LayoutRouteProfileItemBinding
 import io.nekohasekai.sagernet.fmt.buildConfig
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.utils.PackageCache
 import io.nekohasekai.sagernet.widget.ListListener
 import io.nekohasekai.sagernet.widget.QRCodeDialog
-import io.nekohasekai.sagernet.widget.UndoSnackbarManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import libcore.Libcore
 import moe.matsuri.nb4a.net.LocalResolverImpl
 import org.json.JSONObject
 
 class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItemClickListener {
 
-    lateinit var activity: MainActivity
-    lateinit var ruleListView: RecyclerView
-    lateinit var ruleAdapter: RuleAdapter
-    lateinit var undoManager: UndoSnackbarManager<RuleEntity>
-    private lateinit var defaultRouteValue: TextView
-    private lateinit var profileButton: TextView
-    private val scanRoute = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.getStringExtra(ScannerActivity.EXTRA_SCAN_TEXT)?.let { text ->
-            loadDocument { RouteProfileDocument.decode(text) }
+    // Profile cards and per-profile actions follow ThroneForAndroid's RouteFragment.
+    private val profileAdapter = ProfileAdapter()
+    private var profiles = emptyList<RouteProfiles.Summary>()
+    private var updatingProfileIds = emptySet<Long>()
+    private val profileEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && view != null &&
+            result.data?.getLongExtra(RouteProfileActivity.EXTRA_PROFILE_ID, 0) == DataStore.activeRouteProfile
+        ) {
+            needReload()
         }
+    }
+    private val scanRoute = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringExtra(ScannerActivity.EXTRA_SCAN_TEXT)?.let { importInput(it) }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        activity = requireActivity() as MainActivity
-
         ViewCompat.setOnApplyWindowInsetsListener(view, ListListener)
         toolbar.setTitle(R.string.menu_route)
         toolbar.inflateMenu(R.menu.add_route_menu)
+        toolbar.menu.findItem(R.id.action_scan_route_profile).isVisible =
+            requireContext().packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         toolbar.setOnMenuItemClickListener(this)
 
-        defaultRouteValue = view.findViewById(R.id.default_route_value)
-        profileButton = view.findViewById(R.id.active_route_profile)
-        profileButton.setOnClickListener { chooseProfile() }
-        updateDefaultRouteValue()
-        view.findViewById<View>(R.id.default_route_button).setOnClickListener {
-            showDefaultRouteDialog()
-        }
+        val list = view.findViewById<RecyclerView>(R.id.route_list)
+        list.layoutManager = FixedLinearLayoutManager(list)
+        list.adapter = profileAdapter
 
-        ruleListView = view.findViewById(R.id.route_list)
-        ruleListView.layoutManager = FixedLinearLayoutManager(ruleListView)
-        ruleAdapter = RuleAdapter()
-        ProfileManager.addListener(ruleAdapter)
-        ruleListView.adapter = ruleAdapter
-        undoManager = UndoSnackbarManager(activity, ruleAdapter)
-
-        ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, ItemTouchHelper.START) {
-
-            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
-                val index = viewHolder.bindingAdapterPosition
-                if (index == RecyclerView.NO_POSITION) return
-                ruleAdapter.remove(index)
-                undoManager.remove(index to (viewHolder as RuleAdapter.RuleHolder).rule)
+        viewLifecycleOwner.lifecycleScope.launch {
+            // Finish creating the built-in rules even if the user leaves this tab during setup.
+            withContext(Dispatchers.IO + NonCancellable) {
+                RouteProfiles.ensureDefault()
+                ProfileManager.getRules()
             }
-
-            override fun onMove(
-                recyclerView: RecyclerView,
-                viewHolder: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder,
-            ): Boolean {
-                val from = viewHolder.bindingAdapterPosition
-                val to = target.bindingAdapterPosition
-                if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
-                ruleAdapter.move(from, to)
-                return true
-            }
-
-            override fun clearView(
-                recyclerView: RecyclerView,
-                viewHolder: RecyclerView.ViewHolder,
-            ) {
-                super.clearView(recyclerView, viewHolder)
-                ruleAdapter.commitMove()
-            }
-        }).attachToRecyclerView(ruleListView)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::defaultRouteValue.isInitialized) updateDefaultRouteValue()
-    }
-
-    private fun updateDefaultRouteValue() {
-        val profile = RouteProfiles.active()
-        profileButton.text = getString(R.string.route_current_profile, profile.displayName())
-        val entries = resources.getStringArray(R.array.default_route_entries)
-        val values = resources.getStringArray(R.array.default_route_values)
-        val index = values.indexOf(profile.defaultRoute ?: DataStore.defaultRoute).coerceAtLeast(0)
-        defaultRouteValue.text = entries[index]
-    }
-
-    private fun showDefaultRouteDialog() {
-        val profile = RouteProfiles.active()
-        val current = profile.defaultRoute ?: DataStore.defaultRoute
-        val entries = resources.getStringArray(R.array.default_route_entries)
-        val values = resources.getStringArray(R.array.default_route_values)
-        val checkedItem = values.indexOf(current).coerceAtLeast(0)
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.default_route)
-            .setSingleChoiceItems(entries, checkedItem) { dialog, which ->
-                val value = values[which]
-                if (current != value) {
-                    if (profile.id == RouteProfile.DEFAULT_ID) {
-                        DataStore.defaultRoute = value
-                    }
-                    RouteProfiles.update(profile.copy(defaultRoute = value))
-                    updateDefaultRouteValue()
-                    needReload()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RouteProfiles.observeSummaries().collect { summaries ->
+                    profiles = summaries
+                    showProfiles()
                 }
-                dialog.dismiss()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun chooseProfile() {
-        runOnLifecycleDispatcher {
-            val profiles = RouteProfiles.all()
-            val active = RouteProfiles.active().id
-            onMainDispatcher {
-                if (view == null) return@onMainDispatcher
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.route_profiles_title)
-                    .setSingleChoiceItems(profiles.map { it.displayName() }.toTypedArray(), profiles.indexOfFirst { it.id == active }) { dialog, index ->
-                        dialog.dismiss()
-                        selectProfile(profiles[index].id)
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
             }
         }
     }
 
-    private fun selectProfile(id: Long) {
-        if (RouteProfiles.active().id == id) return
-        undoManager.flush()
-        DataStore.activeRouteProfile = id
-        refreshActiveProfile()
+    private fun activeProfileId() = DataStore.activeRouteProfile.takeIf { id ->
+        profiles.any { it.profile.id == id }
+    } ?: RouteProfile.DEFAULT_ID
+
+    private fun showProfiles() {
+        val activeId = activeProfileId()
+        val defaultRoute = DataStore.defaultRoute
+        profileAdapter.submitList(profiles.map { (profile, ruleCount) ->
+            ProfileRow(profile, ruleCount, profile.defaultRoute ?: defaultRoute,
+                profile.id == activeId, profile.id in updatingProfileIds)
+        })
     }
 
-    private fun refreshActiveProfile() {
-        updateDefaultRouteValue()
-        ruleAdapter.ruleList.clear()
-        ruleAdapter.notifyDataSetChanged()
-        runOnLifecycleDispatcher { ruleAdapter.reload() }
+    private fun selectProfile(profile: RouteProfile) {
+        if (profile.id == activeProfileId() || profiles.none { it.profile.id == profile.id }) return
+        DataStore.activeRouteProfile = profile.id
+        showProfiles()
         needReload()
     }
 
-    private fun editProfile(profile: RouteProfile? = null, duplicate: Boolean = false) {
-        val context = requireContext()
-        val fields = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val padding = dp2px(24)
-            setPadding(padding, 0, padding, 0)
-        }
-        val name = EditText(context).apply {
+    private fun openProfile(id: Long) {
+        profileEditor.launch(Intent(requireContext(), RouteProfileActivity::class.java)
+            .putExtra(RouteProfileActivity.EXTRA_PROFILE_ID, id))
+    }
+
+    private fun createProfile(copyFrom: RouteProfile? = null) {
+        val name = EditText(requireContext()).apply {
             setSingleLine()
             setHint(R.string.profile_name)
-            if (duplicate) setText(getString(R.string.route_copy_profile_name, profile?.displayName()))
-            else setText(profile?.name)
+            copyFrom?.let { setText(getString(R.string.route_copy_profile_name, it.displayName())) }
         }
-        val remoteDns = EditText(context).apply {
-            setSingleLine()
-            setHint(R.string.remote_dns)
-            setText(profile?.remoteDns)
-        }
-        val directDns = EditText(context).apply {
-            setSingleLine()
-            setHint(R.string.direct_dns)
-            setText(profile?.directDns)
-        }
-        fields.addView(name)
-        fields.addView(remoteDns)
-        fields.addView(directDns)
-        val automatic = Switch(context).apply {
-            setText(R.string.route_auto_update)
-            isChecked = profile?.autoUpdate == true
-        }
-        if (profile?.sourceUrl != null && !duplicate) fields.addView(automatic)
-
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(if (profile == null || duplicate) R.string.route_add_profile else R.string.route_edit_profile)
-            .setView(fields)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(if (copyFrom == null) R.string.route_add_profile else R.string.route_copy_profile)
+            .setView(name)
             .setPositiveButton(android.R.string.ok, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
         dialog.show()
         dialog.getButton(android.app.Dialog.BUTTON_POSITIVE).setOnClickListener {
             val title = name.text.toString().trim()
-            if (title.isEmpty() && (duplicate || profile?.id != RouteProfile.DEFAULT_ID)) {
+            if (title.isEmpty()) {
                 name.error = getString(R.string.route_profile_name_required)
                 return@setOnClickListener
             }
-            val remote = remoteDns.text.toString().trim().ifEmpty { null }
-            val direct = directDns.text.toString().trim().ifEmpty { null }
-            if (profile == null || duplicate) {
-                dialog.dismiss()
-                runOnLifecycleDispatcher {
-                    val id = RouteProfiles.create(
-                        RouteProfile(
-                            name = title,
-                            defaultRoute = profile?.defaultRoute ?: DataStore.defaultRoute,
-                            remoteDns = remote,
-                            directDns = direct,
-                        ),
-                        copyFrom = profile?.id,
-                    )
-                    onMainDispatcher { if (view != null) selectProfile(id) }
-                }
-            } else {
-                val changed = profile.copy(name = title, remoteDns = remote, directDns = direct, autoUpdate = automatic.isChecked)
-                RouteProfiles.update(changed)
-                if (changed.autoUpdate) RouteProfileUpdater.schedule()
-                updateDefaultRouteValue()
-                needReload()
-                dialog.dismiss()
+            dialog.dismiss()
+            viewLifecycleOwner.lifecycleScope.launch {
+                val id = RouteProfiles.create(title, copyFrom?.id)
+                if (id == null) snackbar(R.string.route_profile_missing).show() else openProfile(id)
             }
         }
     }
 
     private fun deleteProfile(profile: RouteProfile) {
-        if (profile.id == RouteProfile.DEFAULT_ID) {
-            snackbar(getString(R.string.route_cannot_delete_default)).show()
-            return
-        }
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.route_delete_profile)
             .setMessage(profile.displayName())
             .setPositiveButton(R.string.yes) { _, _ ->
-                undoManager.flush()
-                runOnLifecycleDispatcher {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val wasActive = profile.id == activeProfileId()
                     RouteProfiles.delete(profile)
-                    onMainDispatcher { if (view != null) refreshActiveProfile() }
+                    showProfiles()
+                    if (wasActive) needReload()
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -285,10 +178,42 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
             .setTitle(if (remote) R.string.route_import_remote else R.string.route_import_profile)
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                val value = input.text.toString()
-                loadDocument {
-                    if (remote) RouteProfileDocument.download(value.trim()) else RouteProfileDocument.decode(value)
-                }
+                importInput(input.text.toString(), remote)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun importInput(text: String, remote: Boolean = false) {
+        val value = text.trim()
+        try {
+            val entries = RouteProfileDocument.remoteEntries(value)
+            if (entries != null) {
+                chooseRemoteProfile(entries, getString(R.string.route_import_remote))
+                return
+            }
+        } catch (e: IllegalArgumentException) {
+            snackbar(R.string.route_remote_link_invalid).show()
+            return
+        }
+        loadDocument {
+            if (remote || value.startsWith("https://", true) || value.startsWith("http://", true)) {
+                RouteProfileDocument.download(value)
+            } else {
+                RouteProfileDocument.decode(value)
+            }
+        }
+    }
+
+    private fun chooseRemoteProfile(entries: List<RouteProfileDocument.RemoteEntry>, title: String) {
+        if (entries.isEmpty()) {
+            snackbar(R.string.route_remote_link_invalid).show()
+            return
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(title)
+            .setItems(entries.map { it.name }.toTypedArray()) { _, index ->
+                loadDocument { RouteProfileDocument.download(entries[index].url) }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -327,43 +252,56 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val autoUpdate = profile.sourceUrl != null && automatic.isChecked
                 runOnLifecycleDispatcher {
-                    val id = RouteProfiles.importProfile(profile.copy(autoUpdate = autoUpdate), document.rules)
+                    RouteProfiles.importProfile(profile.copy(autoUpdate = autoUpdate), document.rules)
                     if (autoUpdate) RouteProfileUpdater.schedule()
-                    onMainDispatcher { if (view != null) selectProfile(id) }
+                    onMainDispatcher { if (view != null) snackbar(R.string.route_profile_import_success).show() }
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun refreshRemoteProfiles() {
-        runOnLifecycleDispatcher {
-            val profiles = RouteProfiles.all().filter { it.sourceUrl != null }
-            var updated = 0
+    private fun refreshRemoteProfiles(profiles: List<RouteProfile>) {
+        if (updatingProfileIds.isNotEmpty()) return
+        if (profiles.isEmpty()) {
+            snackbar(R.string.route_no_remote_profiles).show()
+            return
+        }
+        updatingProfileIds = profiles.mapTo(HashSet()) { it.id }
+        showProfiles()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val updatedIds = HashSet<Long>()
             val failures = mutableListOf<String>()
-            for (profile in profiles) {
-                try {
-                    val document = onIoDispatcher { RouteProfileDocument.download(checkNotNull(profile.sourceUrl)) }
-                    RouteProfiles.importProfile(document.profile, document.rules, replaceId = profile.id)
-                    updated++
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failures.add("${profile.displayName()}: ${e.readableMessage}")
+            try {
+                for (profile in profiles) {
+                    try {
+                        val document = onIoDispatcher { RouteProfileDocument.download(checkNotNull(profile.sourceUrl)) }
+                        val id = RouteProfiles.importProfile(document.profile, document.rules, replaceId = profile.id)
+                        if (id != null) updatedIds.add(id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failures.add("${profile.displayName()}: ${e.readableMessage}")
+                    } finally {
+                        updatingProfileIds = updatingProfileIds - profile.id
+                        showProfiles()
+                    }
                 }
-            }
-            onMainDispatcher {
-                if (view == null) return@onMainDispatcher
-                if (updated != 0) refreshActiveProfile()
+                val summary = getString(R.string.route_remote_updated, updatedIds.size)
                 if (failures.isEmpty()) {
-                    snackbar(getString(R.string.route_remote_updated, updated)).show()
+                    if (activeProfileId() in updatedIds && DataStore.serviceState.started) needReload()
+                    else snackbar(summary).show()
                 } else {
                     MaterialAlertDialogBuilder(requireContext())
-                        .setTitle(getString(R.string.route_remote_updated, updated))
+                        .setTitle(summary)
                         .setMessage(failures.joinToString("\n"))
                         .setPositiveButton(android.R.string.ok, null)
+                        .setOnDismissListener { if (view != null && activeProfileId() in updatedIds) needReload() }
                         .show()
                 }
+            } finally {
+                updatingProfileIds = emptySet()
+                showProfiles()
             }
         }
     }
@@ -386,14 +324,7 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
                 } else {
                     val entries = onIoDispatcher { RouteProfileDocument.catalog(country) }
                     onMainDispatcher {
-                        if (view == null) return@onMainDispatcher
-                        MaterialAlertDialogBuilder(requireContext())
-                            .setTitle(country.replace('_', ' '))
-                            .setItems(entries.map { it.name }.toTypedArray()) { _, index ->
-                                loadDocument { RouteProfileDocument.download(entries[index].url) }
-                            }
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .show()
+                        if (view != null) chooseRemoteProfile(entries, country.replace('_', ' '))
                     }
                 }
             } catch (e: CancellationException) {
@@ -404,8 +335,7 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
         }
     }
 
-    private fun shareProfile() {
-        val profile = RouteProfiles.active()
+    private fun shareProfile(profile: RouteProfile) {
         runOnLifecycleDispatcher {
             try {
                 val json = RouteProfileDocument.encode(profile, SagerDatabase.rulesDao.rulesForProfile(profile.id))
@@ -434,7 +364,7 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
     }
 
     private fun showRouteTester() {
-        val service = activity.connection.service.takeIf { DataStore.serviceState.connected }
+        val service = (activity as? MainActivity)?.connection?.service.takeIf { DataStore.serviceState.connected }
         val context = requireContext()
         val fields = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -534,215 +464,86 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
     }
 
     override fun onDestroyView() {
-        if (::ruleAdapter.isInitialized) {
-            undoManager.flush()
-            ProfileManager.removeListener(ruleAdapter)
-        }
+        view?.findViewById<RecyclerView>(R.id.route_list)?.adapter = null
         super.onDestroyView()
     }
 
     override fun onMenuItemClick(item: MenuItem): Boolean {
         when (item.itemId) {
-            R.id.action_new_route -> {
-                startActivity(Intent(context, RouteSettingsActivity::class.java).apply {
-                    putExtra(RouteSettingsActivity.EXTRA_ROUTE_PROFILE_ID, RouteProfiles.active().id)
-                })
-            }
-            R.id.action_new_route_profile -> editProfile()
-            R.id.action_edit_route_profile -> editProfile(RouteProfiles.active())
-            R.id.action_copy_route_profile -> editProfile(RouteProfiles.active(), duplicate = true)
-            R.id.action_delete_route_profile -> deleteProfile(RouteProfiles.active())
+            R.id.action_new_route_profile -> createProfile()
             R.id.action_import_route_profile -> showImportDialog(remote = false)
             R.id.action_import_remote_route_profile -> showImportDialog(remote = true)
-            R.id.action_refresh_remote_route_profiles -> refreshRemoteProfiles()
+            R.id.action_refresh_remote_route_profiles -> refreshRemoteProfiles(
+                profiles.map { it.profile }.filter { it.sourceUrl != null }
+            )
             R.id.action_browse_route_catalog -> browseRouteCatalog()
-            R.id.action_share_route_profile -> shareProfile()
             R.id.action_test_route_profile -> showRouteTester()
             R.id.action_scan_route_profile -> scanRoute.launch(Intent(requireContext(), ScannerActivity::class.java).apply {
                 putExtra(ScannerActivity.EXTRA_RETURN_TEXT, true)
             })
-            R.id.action_reset_route -> {
-                val profile = RouteProfiles.active()
-                MaterialAlertDialogBuilder(activity).setTitle(R.string.route_reset)
-                    .setMessage(profile.displayName())
-                    .setPositiveButton(R.string.yes) { _, _ ->
-                        undoManager.flush()
-                        runOnLifecycleDispatcher {
-                            SagerDatabase.rulesDao.deleteProfileRules(profile.id)
-                            if (profile.id == RouteProfile.DEFAULT_ID) DataStore.rulesFirstCreate = false
-                            ruleAdapter.reload()
-                            onMainDispatcher { if (view != null) needReload() }
-                        }
-                    }
-                    .setNegativeButton(R.string.no, null)
-                    .show()
-            }
             R.id.action_manage_assets -> {
                 startActivity(Intent(requireContext(), AssetsActivity::class.java))
             }
+            else -> return false
         }
         return true
     }
 
-    inner class RuleAdapter : RecyclerView.Adapter<RuleAdapter.RuleHolder>(), ProfileManager.RuleListener, UndoSnackbarManager.Interface<RuleEntity> {
+    private data class ProfileRow(
+        val profile: RouteProfile,
+        val ruleCount: Int,
+        val defaultRoute: String,
+        val active: Boolean,
+        val updating: Boolean,
+    )
 
-        val ruleList = ArrayList<RuleEntity>()
-        suspend fun reload() {
-            val id = RouteProfiles.active().id
-            val rules = ProfileManager.getRules()
-            onMainDispatcher {
-                if (view == null || RouteProfiles.active().id != id) return@onMainDispatcher
-                ruleList.clear()
-                ruleList.addAll(rules)
-                notifyDataSetChanged()
-            }
-        }
+    private inner class ProfileAdapter : ListAdapter<ProfileRow, ProfileHolder>(object : DiffUtil.ItemCallback<ProfileRow>() {
+        override fun areItemsTheSame(old: ProfileRow, new: ProfileRow) = old.profile.id == new.profile.id
+        override fun areContentsTheSame(old: ProfileRow, new: ProfileRow) = old == new
+    }) {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            ProfileHolder(LayoutRouteProfileItemBinding.inflate(layoutInflater, parent, false))
 
-        init {
-            runOnDefaultDispatcher {
-                reload()
-            }
-        }
-
-        override fun onCreateViewHolder(
-            parent: ViewGroup,
-            viewType: Int,
-        ) = RuleHolder(LayoutRouteItemBinding.inflate(layoutInflater, parent, false))
-
-        override fun onBindViewHolder(holder: RuleHolder, position: Int) {
-            holder.bind(ruleList[position])
-        }
-
-        override fun getItemCount() = ruleList.size
-
-        override fun getItemId(position: Int) = ruleList[position].id
-
-        private val updated = LinkedHashMap<Long, RuleEntity>()
-        fun move(from: Int, to: Int) {
-            val first = ruleList[from]
-            var previousOrder = first.userOrder
-            val (step, range) = if (from < to) Pair(1, from until to) else Pair(-1, from downTo to + 1)
-            for (i in range) {
-                val next = ruleList[i + step]
-                val order = next.userOrder
-                next.userOrder = previousOrder
-                previousOrder = order
-                ruleList[i] = next
-                updated[next.id] = next
-            }
-            first.userOrder = previousOrder
-            ruleList[to] = first
-            updated[first.id] = first
-            notifyItemMoved(from, to)
-        }
-
-        fun commitMove() {
-            if (updated.isEmpty()) return
-            val orders = updated.mapValues { it.value.userOrder }
-            updated.clear()
-            runOnDefaultDispatcher {
-                SagerDatabase.instance.runInTransaction {
-                    for ((id, order) in orders) SagerDatabase.rulesDao.updateOrder(id, order)
-                }
-                onMainDispatcher { if (view != null) needReload() }
-            }
-        }
-
-        fun remove(index: Int) {
-            ruleList.removeAt(index)
-            notifyItemRemoved(index)
-        }
-
-        override fun undo(actions: List<Pair<Int, RuleEntity>>) {
-            for ((index, item) in actions) {
-                ruleList.add(index, item)
-                notifyItemInserted(index)
-            }
-        }
-
-        override fun commit(actions: List<Pair<Int, RuleEntity>>) {
-            val rules = actions.map { it.second }
-            runOnDefaultDispatcher {
-                ProfileManager.deleteRules(rules)
-            }
-        }
-
-        override suspend fun onAdd(rule: RuleEntity) {
-            ruleListView.post {
-                if (rule.routeProfileId != RouteProfiles.active().id || ruleList.any { it.id == rule.id }) return@post
-                ruleList.add(rule)
-                ruleAdapter.notifyItemInserted(ruleList.lastIndex)
-                needReload()
-            }
-        }
-
-        override suspend fun onUpdated(rule: RuleEntity) {
-            ruleListView.post {
-                val index = ruleList.indexOfFirst { it.id == rule.id }
-                if (index == -1) return@post
-                ruleList[index] = rule
-                ruleAdapter.notifyItemChanged(index)
-                needReload()
-            }
-        }
-
-        override suspend fun onRemoved(ruleId: Long) {
-            ruleListView.post {
-                val index = ruleList.indexOfFirst { it.id == ruleId }
-                if (index != -1) {
-                    ruleList.removeAt(index)
-                    ruleAdapter.notifyItemRemoved(index)
-                }
-                needReload()
-            }
-        }
-
-        override suspend fun onCleared() {
-            ruleListView.post {
-                ruleList.clear()
-                ruleAdapter.notifyDataSetChanged()
-                needReload()
-            }
-        }
-
-        inner class RuleHolder(binding: LayoutRouteItemBinding) : RecyclerView.ViewHolder(binding.root) {
-
-            lateinit var rule: RuleEntity
-            val profileName = binding.profileName
-            val profileType = binding.profileType
-            val routeOutbound = binding.routeOutbound
-            val editButton = binding.edit
-            val shareLayout = binding.share
-            val enableSwitch = binding.enable
-
-            fun bind(ruleEntity: RuleEntity) {
-                rule = ruleEntity
-                profileName.text = rule.displayName()
-                profileType.text = rule.mkSummary()
-                routeOutbound.text = rule.displayOutbound()
-                itemView.setOnClickListener {
-                    enableSwitch.performClick()
-                }
-                enableSwitch.setOnCheckedChangeListener(null)
-                enableSwitch.isChecked = rule.enabled
-                enableSwitch.setOnCheckedChangeListener { _, isChecked ->
-                    val updatedRule = rule.copy(enabled = isChecked)
-                    rule = updatedRule
-                    val index = bindingAdapterPosition
-                    if (index != RecyclerView.NO_POSITION) ruleList[index] = updatedRule
-                    runOnDefaultDispatcher {
-                        SagerDatabase.rulesDao.updateEnabled(updatedRule.id, isChecked)
-                        onMainDispatcher { if (view != null) needReload() }
-                    }
-                }
-                editButton.setOnClickListener {
-                    startActivity(Intent(it.context, RouteSettingsActivity::class.java).apply {
-                        putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
-                    })
-                }
-            }
-        }
-
+        override fun onBindViewHolder(holder: ProfileHolder, position: Int) = holder.bind(getItem(position))
     }
 
+    private inner class ProfileHolder(private val binding: LayoutRouteProfileItemBinding) :
+        RecyclerView.ViewHolder(binding.root) {
+
+        fun bind(row: ProfileRow) {
+            val profile = row.profile
+            binding.profileName.text = profile.displayName()
+            binding.profileName.setTypeface(null, if (row.active) Typeface.BOLD else Typeface.NORMAL)
+            binding.activeMark.isVisible = row.active
+            val count = resources.getQuantityString(R.plurals.route_rule_count, row.ruleCount, row.ruleCount)
+            binding.profileSummary.text = getString(R.string.route_profile_summary,
+                getString(if (row.defaultRoute == "direct") R.string.route_bypass else R.string.route_proxy), count)
+            binding.profileRemote.isVisible = profile.sourceUrl != null
+            binding.profileRemote.setText(if (profile.autoUpdate) R.string.route_remote_auto else R.string.route_remote_manual)
+            binding.updateProgress.isVisible = row.updating
+            itemView.setOnClickListener { selectProfile(profile) }
+            binding.edit.setOnClickListener { openProfile(profile.id) }
+            binding.options.setOnClickListener { anchor ->
+                PopupMenu(anchor.context, anchor).apply {
+                    inflate(R.menu.route_profile_item_menu)
+                    menu.findItem(R.id.action_refresh_route_profile).apply {
+                        isVisible = profile.sourceUrl != null
+                        isEnabled = !row.updating
+                    }
+                    menu.findItem(R.id.action_delete_route_profile).isVisible = profile.id != RouteProfile.DEFAULT_ID
+                    setOnMenuItemClickListener { item ->
+                        when (item.itemId) {
+                            R.id.action_copy_route_profile -> createProfile(copyFrom = profile)
+                            R.id.action_share_route_profile -> shareProfile(profile)
+                            R.id.action_refresh_route_profile -> refreshRemoteProfiles(listOf(profile))
+                            R.id.action_delete_route_profile -> deleteProfile(profile)
+                            else -> return@setOnMenuItemClickListener false
+                        }
+                        true
+                    }
+                    show()
+                }
+            }
+        }
+    }
 }
