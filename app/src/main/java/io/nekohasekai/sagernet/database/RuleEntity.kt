@@ -4,6 +4,7 @@ import android.os.Parcelable
 import androidx.room.*
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.ktx.app
+import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 
 @Entity(tableName = "rules")
@@ -25,6 +26,9 @@ data class RuleEntity(
     var protocol: String = "",
     var outbound: Long = 0,
     var packages: Set<String> = emptySet(),
+    @IgnoredOnParcel
+    @ColumnInfo(defaultValue = "1")
+    var routeProfileId: Long = RouteProfile.DEFAULT_ID,
 ) : Parcelable {
 
     fun displayName(): String {
@@ -71,11 +75,17 @@ data class RuleEntity(
         @Query("SELECT * FROM rules ORDER BY userOrder")
         fun allRules(): List<RuleEntity>
 
-        @Query("SELECT * FROM rules WHERE enabled = :enabled ORDER BY userOrder")
-        fun enabledRules(enabled: Boolean = true): List<RuleEntity>
+        @Query("SELECT * FROM rules WHERE routeProfileId = :profileId ORDER BY userOrder, id")
+        fun rulesForProfile(profileId: Long): List<RuleEntity>
 
-        @Query("SELECT MAX(userOrder) + 1 FROM rules")
-        fun nextOrder(): Long?
+        @Query("SELECT * FROM rules WHERE routeProfileId = :profileId AND enabled = 1 ORDER BY userOrder, id")
+        fun enabledRules(profileId: Long): List<RuleEntity>
+
+        @Query("SELECT MAX(userOrder) + 1 FROM rules WHERE routeProfileId = :profileId")
+        fun nextOrder(profileId: Long): Long?
+
+        @Query("DELETE FROM rules WHERE routeProfileId = :profileId")
+        fun deleteProfileRules(profileId: Long)
 
         @Query("SELECT * FROM rules WHERE id = :ruleId")
         fun getById(ruleId: Long): RuleEntity?
@@ -95,8 +105,11 @@ data class RuleEntity(
         @Update
         fun updateRule(rule: RuleEntity)
 
-        @Update
-        fun updateRules(rules: List<RuleEntity>)
+        @Query("UPDATE rules SET userOrder = :order WHERE id = :id")
+        fun updateOrder(id: Long, order: Long)
+
+        @Query("UPDATE rules SET enabled = :enabled WHERE id = :id")
+        fun updateEnabled(id: Long, enabled: Boolean)
 
         @Query("DELETE FROM rules")
         fun reset()

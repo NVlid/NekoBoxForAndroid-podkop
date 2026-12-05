@@ -28,6 +28,7 @@ import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.RuleEntity
+import io.nekohasekai.sagernet.database.RouteProfiles
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
 import io.nekohasekai.sagernet.ktx.Logs
@@ -210,6 +211,7 @@ class RouteSettingsActivity(
 
     companion object {
         const val EXTRA_ROUTE_ID = "id"
+        const val EXTRA_ROUTE_PROFILE_ID = "routeProfileId"
         const val EXTRA_PACKAGE_NAME = "pkg"
     }
 
@@ -272,7 +274,10 @@ class RouteSettingsActivity(
                 setResult(RESULT_OK, Intent())
             }
 
-            ProfileManager.createRule(RuleEntity().apply { serialize() })
+            ProfileManager.createRule(
+                RuleEntity(routeProfileId = intent.getLongExtra(EXTRA_ROUTE_PROFILE_ID, RouteProfiles.active().id))
+                    .apply { serialize() }
+            )
         } else {
             val entity = SagerDatabase.rulesDao.getById(DataStore.editingId)
             if (entity == null) {

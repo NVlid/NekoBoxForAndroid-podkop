@@ -7,6 +7,39 @@
         android:title="@string/route_add"
         app:showAsAction="ifRoom" />
     <item
+        android:id="@+id/action_new_route_profile"
+        android:title="@string/route_add_profile" />
+    <item
+        android:id="@+id/action_edit_route_profile"
+        android:title="@string/route_edit_profile" />
+    <item
+        android:id="@+id/action_copy_route_profile"
+        android:title="@string/route_copy_profile" />
+    <item
+        android:id="@+id/action_delete_route_profile"
+        android:title="@string/route_delete_profile" />
+    <item
+        android:id="@+id/action_import_route_profile"
+        android:title="@string/route_import_profile" />
+    <item
+        android:id="@+id/action_import_remote_route_profile"
+        android:title="@string/route_import_remote" />
+    <item
+        android:id="@+id/action_browse_route_catalog"
+        android:title="@string/route_catalog" />
+    <item
+        android:id="@+id/action_scan_route_profile"
+        android:title="@string/add_profile_methods_scan_qr_code" />
+    <item
+        android:id="@+id/action_refresh_remote_route_profiles"
+        android:title="@string/route_refresh_remote" />
+    <item
+        android:id="@+id/action_share_route_profile"
+        android:title="@string/route_share_profile" />
+    <item
+        android:id="@+id/action_test_route_profile"
+        android:title="@string/route_tester" />
+    <item
         android:id="@+id/action_reset_route"
         android:title="@string/route_reset"
         app:showAsAction="never" />

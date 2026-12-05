@@ -33,6 +33,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class ScannerActivity : ThemedActivity(),
     CameraScan.OnScanResultCallback {
 
+    companion object {
+        const val EXTRA_RETURN_TEXT = "return_scan_text"
+        const val EXTRA_SCAN_TEXT = "scan_text"
+    }
+
     lateinit var binding: LayoutScannerBinding
     lateinit var cameraScan: CameraScan
 
@@ -114,6 +119,13 @@ class ScannerActivity : ThemedActivity(),
     }
 
     fun onScanResultCallback(result: Result?, multi: Boolean): Boolean {
+        if (intent.getBooleanExtra(EXTRA_RETURN_TEXT, false)) {
+            if (result != null && !finished.getAndSet(true)) {
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_SCAN_TEXT, result.text))
+                finish()
+            }
+            return true
+        }
         if (!multi && finished.getAndSet(true)) return true
         if (!multi) finish()
         runOnDefaultDispatcher {

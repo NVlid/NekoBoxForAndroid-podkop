@@ -13,4 +13,5 @@ interface ISagerNetService {
 
   int urlTest();
   ParcelFileDescriptor downloadSubscription(String link, String userAgent, out Bundle headers);
+  String matchRoute(String host, int port, String network, String protocol, String packageName);
 }

@@ -6,6 +6,7 @@ import io.nekohasekai.sagernet.bg.VpnService
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyEntity.Companion.TYPE_CONFIG
+import io.nekohasekai.sagernet.database.RouteProfiles
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.fmt.ConfigBuildResult.IndexEntity
 import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
@@ -126,7 +127,8 @@ fun buildConfig(
     }
 
     val isVPN = DataStore.serviceMode == Key.MODE_VPN
-    val extraRules = if (forTest) listOf() else SagerDatabase.rulesDao.enabledRules()
+    val routing = if (forTest) null else RouteProfiles.snapshot()
+    val extraRules = routing?.rules.orEmpty()
     val appProfiles = if (!forTest && isVPN && DataStore.proxyApps) {
         val selectedApps = DataStore.individual.lineSequence()
             .filter { it.isNotBlank() }
@@ -156,9 +158,9 @@ fun buildConfig(
     val domainListDNSDirectForce = mutableListOf<String>()
     val bypassDNSBeans = hashSetOf<AbstractBean>()
     val bind = if (!forTest && DataStore.allowAccess) "0.0.0.0" else LOCALHOST
-    val remoteDns = DataStore.remoteDns.split("\n")
+    val remoteDns = (routing?.profile?.remoteDns ?: DataStore.remoteDns).split("\n")
         .mapNotNull { dns -> dns.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } }
-    val directDNS = DataStore.directDns.split("\n")
+    val directDNS = (routing?.profile?.directDns ?: DataStore.directDns).split("\n")
         .mapNotNull { dns -> dns.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } }
     val enableDnsRouting = DataStore.enableDnsRouting
     val useFakeDns = DataStore.enableFakeDns && !forTest
@@ -247,7 +249,8 @@ fun buildConfig(
         // init routing object
         route = RouteOptions().apply {
             auto_detect_interface = true
-            final_ = if (forTest || DataStore.defaultRoute == "proxy") TAG_PROXY else TAG_BYPASS
+            val defaultRoute = routing?.profile?.defaultRoute ?: DataStore.defaultRoute
+            final_ = if (forTest || defaultRoute == "proxy") TAG_PROXY else TAG_BYPASS
             rules = mutableListOf()
             rule_set = mutableListOf()
         }
@@ -553,6 +556,7 @@ fun buildConfig(
                 }
                 PackageCache[it]?.takeIf { uid -> uid >= 1000 }
             }.toHashSet().filterNotNull()
+            if (rule.packages.isNotEmpty() && (!isVPN || uidList.isEmpty())) continue
             val ruleSets = mutableListOf<RuleSet>()
 
             val ruleObj = Rule_DefaultOptions().apply {
@@ -566,7 +570,9 @@ fun buildConfig(
                     makeSingBoxRule(domainList, false)
                 }
                 if (rule.ip.isNotBlank()) {
+                    val domainRuleSets = rule_set.orEmpty()
                     makeSingBoxRule(rule.ip.listByLineOrComma(), true)
+                    rule_set = (domainRuleSets + rule_set.orEmpty()).distinct().takeIf { it.isNotEmpty() }
                 }
 
                 if (rule_set != null) generateRuleSet(rule_set, ruleSets)

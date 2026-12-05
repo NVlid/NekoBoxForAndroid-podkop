@@ -17,6 +17,7 @@ import io.nekohasekai.sagernet.BuildConfig
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.Executable
+import io.nekohasekai.sagernet.bg.RouteProfileUpdater
 import io.nekohasekai.sagernet.database.*
 import io.nekohasekai.sagernet.database.preference.KeyValuePair
 import io.nekohasekai.sagernet.database.preference.PublicDatabase
@@ -151,15 +152,17 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                 })
             }
             if (rule) {
-                put("rules", JSONArray().apply {
-                    SagerDatabase.rulesDao.allRules().forEach {
-                        put(it.toBase64Str())
-                    }
-                })
+                SagerDatabase.instance.runInTransaction {
+                    put("rules", JSONArray().apply {
+                        SagerDatabase.rulesDao.allRules().forEach { put(it.toBase64Str()) }
+                    })
+                    put("routing", RouteProfiles.backup())
+                    Unit
+                }
             }
             if (setting) {
                 put("settings", JSONArray().apply {
-                    PublicDatabase.kvPairDao.all().forEach {
+                    PublicDatabase.kvPairDao.all().filterNot { it.key == RouteProfile.ACTIVE_KEY }.forEach {
                         put(it.toBase64Str())
                     }
                 })
@@ -303,8 +306,8 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                 rules.add(ParcelizeBridge.createRule(parcel))
                 parcel.recycle()
             }
-            SagerDatabase.rulesDao.reset()
-            SagerDatabase.rulesDao.insert(rules)
+            RouteProfiles.restore(content.optJSONObject("routing"), rules)
+            if (RouteProfiles.all().any { it.autoUpdate && it.sourceUrl != null }) RouteProfileUpdater.schedule()
         }
         if (setting && content.has("settings")) {
             val settings = mutableListOf<KeyValuePair>()
@@ -314,11 +317,16 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                 val parcel = Parcel.obtain()
                 parcel.unmarshall(data, 0, data.size)
                 parcel.setDataPosition(0)
-                settings.add(KeyValuePair.CREATOR.createFromParcel(parcel))
+                val value = KeyValuePair.CREATOR.createFromParcel(parcel)
+                if (value.key != RouteProfile.ACTIVE_KEY) settings.add(value)
                 parcel.recycle()
             }
-            PublicDatabase.kvPairDao.reset()
-            PublicDatabase.kvPairDao.insert(settings)
+            val active = DataStore.activeRouteProfile
+            PublicDatabase.instance.runInTransaction {
+                PublicDatabase.kvPairDao.reset()
+                PublicDatabase.kvPairDao.insert(settings)
+                PublicDatabase.kvPairDao.put(KeyValuePair(RouteProfile.ACTIVE_KEY).put(active))
+            }
         }
     }
 

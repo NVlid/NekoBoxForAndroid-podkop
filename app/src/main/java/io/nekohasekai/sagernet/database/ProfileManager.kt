@@ -176,8 +176,11 @@ object ProfileManager {
     }
 
     suspend fun createRule(rule: RuleEntity, post: Boolean = true): RuleEntity {
-        rule.userOrder = SagerDatabase.rulesDao.nextOrder() ?: 1
-        rule.id = SagerDatabase.rulesDao.createRule(rule)
+        SagerDatabase.instance.withTransaction {
+            val dao = SagerDatabase.rulesDao
+            rule.userOrder = dao.nextOrder(rule.routeProfileId) ?: 1
+            rule.id = dao.createRule(rule)
+        }
         if (post) {
             ruleIterator { onAdd(rule) }
         }
@@ -204,7 +207,7 @@ object ProfileManager {
     }
 
     suspend fun getRules(): List<RuleEntity> {
-        val rules = SagerDatabase.rulesDao.allRules()
+        val rules = SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID)
         if (rules.isEmpty() && !DataStore.rulesFirstCreate) {
             DataStore.rulesFirstCreate = true
             createRule(
@@ -225,21 +228,21 @@ object ProfileManager {
         }
 
         if (DataStore.routingDefaultsVersion < 1) {
-            val legacyCountryRules = SagerDatabase.rulesDao.allRules().filter {
+            val legacyCountryRules = SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID).filter {
                 it.domains == "googleapis.cn" ||
                     (it.outbound == -1L && it.domains in setOf("geosite:cn", "geosite:ir", "geosite:ru")) ||
                     (it.outbound == -1L && it.ip in setOf("geoip:cn", "geoip:ir", "geoip:ru"))
             }
             if (legacyCountryRules.isNotEmpty()) deleteRules(legacyCountryRules)
 
-            SagerDatabase.rulesDao.allRules()
+            SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID)
                 .filter { it.domains == "geosite:category-ads-all" && it.outbound == -2L }
                 .forEach {
                     it.domains = SrsRuleSets.RU_ADS_GEOSITE
                     updateRule(it)
                 }
 
-            val currentRules = SagerDatabase.rulesDao.allRules()
+            val currentRules = SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID)
             if (currentRules.none { it.domains == SrsRuleSets.RU_BLOCKED_GEOSITE }) {
                 createRule(
                     RuleEntity(
@@ -262,7 +265,7 @@ object ProfileManager {
             }
             DataStore.routingDefaultsVersion = 1
         }
-        return SagerDatabase.rulesDao.allRules()
+        return SagerDatabase.rulesDao.rulesForProfile(RouteProfiles.active().id)
     }
 
 }

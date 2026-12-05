@@ -73,5 +73,37 @@ def check():
     print("Room 6->7: only nullable tunnelBean added; existing data preserved")
 
 
+def check_route_profiles():
+    schemas = Path("app/schemas/io.nekohasekai.sagernet.database.SagerDatabase")
+    old, new = (
+        {entity["tableName"]: entity for entity in json.loads(
+            (schemas / f"{version}.json").read_text(encoding="utf-8")
+        )["database"]["entities"]}
+        for version in (7, 8)
+    )
+    assert new.keys() == old.keys() | {"route_profiles"}
+    for name in old.keys() - {"rules"}:
+        assert old[name] == new[name]
+    with sqlite3.connect(":memory:") as migrated, sqlite3.connect(":memory:") as fresh:
+        migrated.execute(old["rules"]["createSql"].replace("${TABLE_NAME}", "rules"))
+        row = tuple(
+            17 if field["affinity"] == "INTEGER" else "existing rule"
+            for field in old["rules"]["fields"]
+        )
+        placeholders = ",".join("?" for _ in row)
+        migrated.execute(f"INSERT INTO rules VALUES ({placeholders})", row)
+        migrated.execute("ALTER TABLE rules ADD COLUMN routeProfileId INTEGER NOT NULL DEFAULT 1")
+        migrated.execute(new["route_profiles"]["createSql"].replace("${TABLE_NAME}", "route_profiles"))
+        for name in ("rules", "route_profiles"):
+            fresh.execute(new[name]["createSql"].replace("${TABLE_NAME}", name))
+            assert migrated.execute(f"PRAGMA table_info({name})").fetchall() == (
+                fresh.execute(f"PRAGMA table_info({name})").fetchall()
+            )
+        assert migrated.execute("SELECT * FROM rules WHERE routeProfileId = 1").fetchone() == row + (1,)
+        assert migrated.execute("SELECT * FROM rules WHERE routeProfileId <> 1").fetchall() == []
+    print("Room 7->8: existing rules preserved under the default routing profile")
+
+
 if __name__ == "__main__":
     check()
+    check_route_profiles()

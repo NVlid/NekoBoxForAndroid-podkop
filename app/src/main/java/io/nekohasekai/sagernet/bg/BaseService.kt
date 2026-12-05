@@ -9,6 +9,7 @@ import android.os.*
 import android.widget.Toast
 import io.nekohasekai.sagernet.Action
 import io.nekohasekai.sagernet.BootReceiver
+import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.aidl.ISagerNetService
@@ -21,6 +22,7 @@ import io.nekohasekai.sagernet.group.SubscriptionDownload
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.plugin.PluginManager
 import io.nekohasekai.sagernet.utils.DefaultNetworkListener
+import io.nekohasekai.sagernet.utils.PackageCache
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -158,6 +160,17 @@ class BaseService {
             } catch (e: Exception) {
                 error(Protocols.genFriendlyMsg(e.readableMessage))
             }
+        }
+
+        override fun matchRoute(host: String, port: Int, network: String, protocol: String, packageName: String): String {
+            check(android.os.Binder.getCallingUid() == android.os.Process.myUid())
+            val box = checkNotNull(data?.proxy?.box)
+            val uid = if (packageName.isBlank()) -1 else {
+                PackageCache.awaitLoadSync()
+                requireNotNull(PackageCache[packageName]) { "Unknown package: $packageName" }
+            }
+            val inbound = if (DataStore.serviceMode == Key.MODE_VPN) "tun-in" else "mixed-in"
+            return box.matchRoute(host, port, network, protocol, inbound, packageName, uid)
         }
 
         override fun downloadSubscription(

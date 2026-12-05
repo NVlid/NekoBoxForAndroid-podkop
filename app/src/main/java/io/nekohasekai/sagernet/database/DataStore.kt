@@ -127,6 +127,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     var rulesProvider by configurationStore.stringToInt(Key.RULES_PROVIDER)
     var defaultRoute by configurationStore.string(Key.DEFAULT_ROUTE) { "direct" }
+    var activeRouteProfile by configurationStore.long(RouteProfile.ACTIVE_KEY) { RouteProfile.DEFAULT_ID }
     var routingDefaultsVersion by configurationStore.int("routingDefaultsVersion") { 0 }
     var logLevel by configurationStore.stringToInt(Key.LOG_LEVEL)
     var logBufSize by configurationStore.int(Key.LOG_BUF_SIZE) { 0 }

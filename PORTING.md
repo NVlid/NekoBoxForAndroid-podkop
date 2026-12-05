@@ -22,9 +22,10 @@ This fork replaces the sing-box core of NekoBox for Android with the extended
 - `patches/0001-0003-*.patch` re-add the `nekoutils` package that the
   MatsuriDayo fork carried on 1.12 and that libcore needs:
 
-  * `GetGeoIPHeadlessRules` / `GetGeoSiteHeadlessRules` — resolve the
-    `geoip:` / `geosite:` local rule-sets (path prefix) from the APK-embedded
-    databases, wired into `route/rule/rule_set_local.go`;
+  * `GetGeoIPHeadlessRules` / `GetGeoSiteHeadlessRules` keep support for
+    previously installed `geoip:` / `geosite:` databases through
+    `route/rule/rule_set_local.go`. The APK no longer bundles these databases;
+    standard rules without local data use remote SRS files;
   * `Selector_OnProxySelected` — report selector changes to the app, wired
     into `protocol/group/selector.go`.
 

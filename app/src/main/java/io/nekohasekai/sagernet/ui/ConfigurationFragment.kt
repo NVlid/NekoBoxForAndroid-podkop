@@ -97,12 +97,14 @@ import io.nekohasekai.sagernet.widget.UndoSnackbarManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import moe.matsuri.nb4a.Protocols
 import moe.matsuri.nb4a.Protocols.getProtocolColor
 import moe.matsuri.nb4a.proxy.anytls.AnyTLSSettingsActivity
@@ -625,16 +627,22 @@ class ConfigurationFragment @JvmOverloads constructor(
         val dialogStatus = AtomicInteger(0) // 1: hidden 2: cancelled
         var notification: ConnectionTestNotification? = null
 
-        val results = ConcurrentLinkedQueue<ProxyEntity>()
         var proxyN = 0
         val finishedN = AtomicInteger(0)
 
-        fun update(profile: ProxyEntity, finished: Boolean = true) {
-            if (finished && dialogStatus.get() != 2) {
-                results.add(profile)
+        suspend fun update(profile: ProxyEntity, finished: Boolean = true) {
+            if (dialogStatus.get() == 2) return
+            if (finished) {
+                withContext(NonCancellable) {
+                    try {
+                        ProfileManager.saveTestResults(listOf(profile))
+                    } catch (e: Exception) {
+                        Logs.w(e)
+                    }
+                }
             }
-            runOnMainDispatcher {
-                val context = context ?: return@runOnMainDispatcher
+            onMainDispatcher {
+                val context = context ?: return@onMainDispatcher
                 val progress = if (finished) finishedN.addAndGet(1) else finishedN.get()
                 val status = dialogStatus.get()
                 if (finished) notification?.updateNotification(
@@ -642,8 +650,8 @@ class ConfigurationFragment @JvmOverloads constructor(
                     proxyN,
                     progress >= proxyN || status == 2
                 )
-                if (status >= 1) return@runOnMainDispatcher
-                if (!isAdded) return@runOnMainDispatcher
+                if (status >= 1) return@onMainDispatcher
+                if (!isAdded) return@onMainDispatcher
 
                 // refresh dialog
 
@@ -869,7 +877,6 @@ class ConfigurationFragment @JvmOverloads constructor(
         runOnDefaultDispatcher {
             try {
                 job.cancelAndJoin()
-                ProfileManager.saveTestResults(test.results)
                 GroupManager.postReload(groupId)
             } catch (e: Exception) {
                 Logs.w(e)
@@ -1042,7 +1049,7 @@ class ConfigurationFragment @JvmOverloads constructor(
 
             savedInstanceState?.getParcelable<ProxyGroup>("proxyGroup")?.also {
                 proxyGroup = it
-                onViewCreated(requireView(), null)
+                if (adapter == null) onViewCreated(requireView(), null)
             }
         }
 
@@ -1084,6 +1091,19 @@ class ConfigurationFragment @JvmOverloads constructor(
             }
             checkOrderMenu()
             configurationListView.requestFocus()
+        }
+
+        private fun bindSubscriptionSummary(view: View) {
+            val binding = LayoutProfileListBinding.bind(view)
+            val summary = proxyGroup.subscription
+                ?.takeIf { !select && proxyGroup.type == GroupType.SUBSCRIPTION }
+                ?.let { SubscriptionSummary.from(it) }
+            val text = summary?.text(view.context).orEmpty()
+            val percent = summary?.percentUsed
+            binding.subscriptionSummaryCard.isVisible = text.isNotEmpty()
+            binding.subscriptionSummary.text = text
+            binding.subscriptionQuota.isVisible = percent != null
+            if (percent != null) binding.subscriptionQuota.setProgressCompat(percent, false)
         }
 
         fun checkOrderMenu() {
@@ -1136,6 +1156,7 @@ class ConfigurationFragment @JvmOverloads constructor(
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
             if (!::proxyGroup.isInitialized) return
 
+            bindSubscriptionSummary(view)
             configurationListView = view.findViewById(R.id.configuration_list)
             layoutManager = FixedLinearLayoutManager(configurationListView)
             configurationListView.layoutManager = layoutManager
@@ -1335,16 +1356,15 @@ class ConfigurationFragment @JvmOverloads constructor(
 
             override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) {
                 if (profile.groupId != proxyGroup.id) return
-                val index = configurationIdList.indexOf(profile.id)
-                if (index < 0) return
                 configurationListView.post {
-                    if (::undoManager.isInitialized) {
+                    val index = configurationIdList.indexOf(profile.id)
+                    if (index < 0) return@post
+                    if (!noTraffic && ::undoManager.isInitialized) {
                         undoManager.flush()
                     }
+                    val oldProfile = configurationList[profile.id]
                     configurationList[profile.id] = profile
                     notifyItemChanged(index)
-                    //
-                    val oldProfile = configurationList[profile.id]
                     if (noTraffic && oldProfile != null) {
                         runOnDefaultDispatcher {
                             onUpdated(
@@ -1417,8 +1437,6 @@ class ConfigurationFragment @JvmOverloads constructor(
                     }
                 }
 
-                configurationList.clear()
-                configurationList.putAll(newProfiles.associateBy { it.id })
                 val newProfileIds = newProfiles.map { it.id }
 
                 var selectedProfileIndex = -1
@@ -1431,6 +1449,9 @@ class ConfigurationFragment @JvmOverloads constructor(
                 configurationListView.post {
                     configurationIdList.clear()
                     configurationIdList.addAll(newProfileIds)
+                    configurationList.clear()
+                    configurationList.putAll(newProfiles.associateBy { it.id })
+                    view?.let(::bindSubscriptionSummary)
                     notifyDataSetChanged()
 
                     if (selectedProfileIndex != -1) {
