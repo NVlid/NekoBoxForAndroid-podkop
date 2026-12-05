@@ -12,6 +12,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.bg.AutoUrlTester
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.ktx.*
@@ -19,11 +20,6 @@ import io.nekohasekai.sagernet.utils.Theme
 import moe.matsuri.nb4a.ui.*
 
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
-
-    private lateinit var isProxyApps: SwitchPreference
-
-    private lateinit var globalCustomConfig: EditConfigPreference
-
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -39,8 +35,42 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceManager.preferenceDataStore = DataStore.configurationStore
         DataStore.initGlobal()
-        addPreferencesFromResource(R.xml.global_preferences)
+        setPreferencesFromResource(R.xml.global_preferences, rootKey)
 
+        when (rootKey) {
+            "settingsGeneral" -> bindGeneral()
+            "settingsAppearance" -> bindAppearance()
+            "settingsInbound" -> bindInbound()
+            "settingsTun" -> bindVpn()
+            "settingsRouting" -> bindRouting()
+            "settingsDns" -> reloadOn(
+                Key.REMOTE_DNS, Key.DIRECT_DNS, Key.ENABLE_DNS_ROUTING, Key.ENABLE_FAKEDNS
+            )
+            "settingsTesting" -> bindTesting()
+            "settingsSubscriptions" -> bindSubscriptions()
+            "settingsCore" -> bindCore()
+            "settingsDiagnostics" -> bindDiagnostics()
+        }
+    }
+
+    override fun onNavigateToScreen(preferenceScreen: PreferenceScreen) {
+        (requireParentFragment() as SettingsFragment).openScreen(preferenceScreen.key)
+    }
+
+    private fun reloadOn(vararg keys: String) {
+        for (key in keys) {
+            findPreference<Preference>(key)!!.onPreferenceChangeListener = reloadListener
+        }
+    }
+
+    private fun bindGeneral() {
+        findPreference<Preference>(Key.SERVICE_MODE)!!.setOnPreferenceChangeListener { _, _ ->
+            if (DataStore.serviceState.started) SagerNet.stopService()
+            true
+        }
+    }
+
+    private fun bindAppearance() {
         val appTheme = findPreference<ColorPickerPreference>(Key.APP_THEME)!!
         appTheme.setOnPreferenceChangeListener { _, newTheme ->
             if (DataStore.serviceState.started) {
@@ -61,30 +91,88 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             Theme.applyNightTheme()
             true
         }
-        val mixedPort = findPreference<EditTextPreference>(Key.MIXED_PORT)!!
-        val serviceMode = findPreference<Preference>(Key.SERVICE_MODE)!!
-        val allowAccess = findPreference<Preference>(Key.ALLOW_ACCESS)!!
-        val appendHttpProxy = findPreference<SwitchPreference>(Key.APPEND_HTTP_PROXY)!!
+        val profileTrafficStatistics =
+            findPreference<SwitchPreference>(Key.PROFILE_TRAFFIC_STATISTICS)!!
+        val speedInterval = findPreference<SimpleMenuPreference>(Key.SPEED_INTERVAL)!!
+        profileTrafficStatistics.isEnabled = speedInterval.value != "0"
+        speedInterval.setOnPreferenceChangeListener { _, newValue ->
+            profileTrafficStatistics.isEnabled = newValue.toString() != "0"
+            needReload()
+            true
+        }
+        reloadOn(Key.SHOW_DIRECT_SPEED)
+    }
 
-        val showDirectSpeed = findPreference<SwitchPreference>(Key.SHOW_DIRECT_SPEED)!!
-        val ipv6Mode = findPreference<Preference>(Key.IPV6_MODE)!!
-        val trafficSniffing = findPreference<Preference>(Key.TRAFFIC_SNIFFING)!!
+    private fun bindInbound() {
+        findPreference<EditTextPreference>(Key.MIXED_PORT)!!
+            .setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
+        reloadOn(Key.MIXED_PORT, Key.APPEND_HTTP_PROXY, Key.ALLOW_ACCESS)
+    }
 
-        val bypassLan = findPreference<SwitchPreference>(Key.BYPASS_LAN)!!
-        val bypassLanInCore = findPreference<SwitchPreference>(Key.BYPASS_LAN_IN_CORE)!!
+    private fun bindVpn() {
+        if (Build.VERSION.SDK_INT < 28) {
+            findPreference<Preference>(Key.METERED_NETWORK)!!.remove()
+        }
+        reloadOn(Key.TUN_IMPLEMENTATION, Key.MTU, Key.IPV6_MODE)
+    }
 
-        val remoteDns = findPreference<EditTextPreference>(Key.REMOTE_DNS)!!
-        val directDns = findPreference<EditTextPreference>(Key.DIRECT_DNS)!!
-        val enableDnsRouting = findPreference<SwitchPreference>(Key.ENABLE_DNS_ROUTING)!!
-        val enableFakeDns = findPreference<SwitchPreference>(Key.ENABLE_FAKEDNS)!!
-        val subscriptionHwid = findPreference<EditTextPreference>(Key.SUBSCRIPTION_HWID)!!
-        val subscriptionDeviceName = findPreference<EditTextPreference>(Key.SUBSCRIPTION_DEVICE_NAME)!!
+    private fun bindRouting() {
+        findPreference<SwitchPreference>(Key.PROXY_APPS)!!.setOnPreferenceChangeListener { _, newValue ->
+            startActivity(Intent(activity, AppManagerActivity::class.java))
+            if (newValue as Boolean) DataStore.dirty = true
+            newValue
+        }
+        reloadOn(Key.BYPASS_LAN, Key.BYPASS_LAN_IN_CORE, Key.TRAFFIC_SNIFFING, Key.RESOLVE_DESTINATION)
+    }
 
+    private fun bindTesting() {
+        val enabled = findPreference<SwitchPreference>(Key.AUTO_URL_TEST_ENABLED)!!
+        val interval = findPreference<EditTextPreference>(Key.AUTO_URL_TEST_INTERVAL)!!
+        val autoSelect = findPreference<SwitchPreference>(Key.AUTO_SELECT_BEST_PROFILE)!!
+
+        interval.setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
+        interval.isEnabled = enabled.isChecked
+        autoSelect.isEnabled = enabled.isChecked
+        enabled.setOnPreferenceChangeListener { _, newValue ->
+            val isEnabled = newValue as Boolean
+            interval.isEnabled = isEnabled
+            autoSelect.isEnabled = isEnabled
+            scheduleUrlTestUpdate()
+            true
+        }
+        interval.setOnPreferenceChangeListener { _, newValue ->
+            val minutes = newValue.toString().toIntOrNull()
+            if (minutes == null || minutes !in 15..1440) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setMessage(R.string.auto_url_test_interval_invalid)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                false
+            } else {
+                scheduleUrlTestUpdate()
+                true
+            }
+        }
+    }
+
+    private fun scheduleUrlTestUpdate() {
+        view?.post {
+            runOnDefaultDispatcher { AutoUrlTester.reconfigureUpdater() }
+        }
+    }
+
+    private fun bindCore() {
+        findPreference<EditConfigPreference>(Key.GLOBAL_CUSTOM_CONFIG)!!.useConfigStore(Key.GLOBAL_CUSTOM_CONFIG)
+        findPreference<SwitchPreference>(Key.ENABLE_CLASH_API)!!.setOnPreferenceChangeListener { _, newValue ->
+            (activity as MainActivity?)?.refreshNavMenu(newValue as Boolean)
+            needReload()
+            true
+        }
+        reloadOn(Key.ACQUIRE_WAKE_LOCK, Key.GLOBAL_CUSTOM_CONFIG)
+    }
+
+    private fun bindDiagnostics() {
         val logLevel = findPreference<LongClickListPreference>(Key.LOG_LEVEL)!!
-        val mtu = findPreference<MTUPreference>(Key.MTU)!!
-        globalCustomConfig = findPreference(Key.GLOBAL_CUSTOM_CONFIG)!!
-        globalCustomConfig.useConfigStore(Key.GLOBAL_CUSTOM_CONFIG)
-
         logLevel.dialogLayoutResource = R.layout.layout_loglevel_help
         logLevel.setOnPreferenceChangeListener { _, _ ->
             needRestart()
@@ -111,65 +199,11 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
                 .show()
             true
         }
+    }
 
-        mixedPort.setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-
-        val metedNetwork = findPreference<Preference>(Key.METERED_NETWORK)!!
-        if (Build.VERSION.SDK_INT < 28) {
-            metedNetwork.remove()
-        }
-        isProxyApps = findPreference(Key.PROXY_APPS)!!
-        isProxyApps.setOnPreferenceChangeListener { _, newValue ->
-            startActivity(Intent(activity, AppManagerActivity::class.java))
-            if (newValue as Boolean) DataStore.dirty = true
-            newValue
-        }
-
-        val profileTrafficStatistics =
-            findPreference<SwitchPreference>(Key.PROFILE_TRAFFIC_STATISTICS)!!
-        val speedInterval = findPreference<SimpleMenuPreference>(Key.SPEED_INTERVAL)!!
-        profileTrafficStatistics.isEnabled = speedInterval.value.toString() != "0"
-        speedInterval.setOnPreferenceChangeListener { _, newValue ->
-            profileTrafficStatistics.isEnabled = newValue.toString() != "0"
-            needReload()
-            true
-        }
-
-        serviceMode.setOnPreferenceChangeListener { _, _ ->
-            if (DataStore.serviceState.started) SagerNet.stopService()
-            true
-        }
-
-        val tunImplementation = findPreference<SimpleMenuPreference>(Key.TUN_IMPLEMENTATION)!!
-        val resolveDestination = findPreference<SwitchPreference>(Key.RESOLVE_DESTINATION)!!
-        val acquireWakeLock = findPreference<SwitchPreference>(Key.ACQUIRE_WAKE_LOCK)!!
-        val enableClashAPI = findPreference<SwitchPreference>(Key.ENABLE_CLASH_API)!!
-        enableClashAPI.setOnPreferenceChangeListener { _, newValue ->
-            (activity as MainActivity?)?.refreshNavMenu(newValue as Boolean)
-            needReload()
-            true
-        }
-
-        mixedPort.onPreferenceChangeListener = reloadListener
-        appendHttpProxy.onPreferenceChangeListener = reloadListener
-        showDirectSpeed.onPreferenceChangeListener = reloadListener
-        trafficSniffing.onPreferenceChangeListener = reloadListener
-        bypassLan.onPreferenceChangeListener = reloadListener
-        bypassLanInCore.onPreferenceChangeListener = reloadListener
-        mtu.onPreferenceChangeListener = reloadListener
-
-        enableFakeDns.onPreferenceChangeListener = reloadListener
-        remoteDns.onPreferenceChangeListener = reloadListener
-        directDns.onPreferenceChangeListener = reloadListener
-        enableDnsRouting.onPreferenceChangeListener = reloadListener
-
-        ipv6Mode.onPreferenceChangeListener = reloadListener
-        allowAccess.onPreferenceChangeListener = reloadListener
-
-        resolveDestination.onPreferenceChangeListener = reloadListener
-        tunImplementation.onPreferenceChangeListener = reloadListener
-        acquireWakeLock.onPreferenceChangeListener = reloadListener
-
+    private fun bindSubscriptions() {
+        val subscriptionHwid = findPreference<EditTextPreference>(Key.SUBSCRIPTION_HWID)!!
+        val subscriptionDeviceName = findPreference<EditTextPreference>(Key.SUBSCRIPTION_DEVICE_NAME)!!
         val hwidPattern = Regex("^[a-zA-Z0-9=-]{10,64}$")
         subscriptionHwid.setOnPreferenceChangeListener { _, newValue ->
             val value = newValue.toString().trim()
@@ -195,8 +229,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
                 true
             }
         }
-
-        globalCustomConfig.onPreferenceChangeListener = reloadListener
     }
 
     override fun onDisplayPreferenceDialog(preference: Preference) {
@@ -241,11 +273,9 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
     override fun onResume() {
         super.onResume()
 
-        if (::isProxyApps.isInitialized) {
-            isProxyApps.isChecked = DataStore.proxyApps
-        }
-        if (::globalCustomConfig.isInitialized) {
-            globalCustomConfig.notifyChanged()
+        when (preferenceScreen.key) {
+            "settingsRouting" -> findPreference<SwitchPreference>(Key.PROXY_APPS)!!.isChecked = DataStore.proxyApps
+            "settingsCore" -> findPreference<EditConfigPreference>(Key.GLOBAL_CUSTOM_CONFIG)!!.notifyChanged()
         }
     }
 

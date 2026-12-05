@@ -7,6 +7,7 @@
     <string name="app_modification_info">This app is a modified version of the original NekoBox for Android.</string>
     <string name="original_developer">Original developer</string>
     <string name="project">Project</string>
+    <string name="settings_design_credit">Settings design</string>
     <string name="github">Source code</string>
     <string name="telegram">Telegram update channel</string>
     <string name="oss_licenses">Open source licenses</string>
@@ -221,6 +222,22 @@
     <string name="clipboard_empty">Clipboard is empty</string>
     <!-- menu category -->
     <string name="settings">Settings</string>
+    <string name="settings_open_drawer">Open navigation menu</string>
+    <string name="settings_general_summary">Service mode, auto-connect, and connection resets</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_appearance_summary">Theme, profile list, and traffic display</string>
+    <string name="settings_inbound_summary">Local proxy port, HTTP proxy, and LAN access</string>
+    <string name="settings_tun">VPN / TUN</string>
+    <string name="settings_tun_summary">VPN stack, MTU, IPv6, and metered networks</string>
+    <string name="settings_routing_summary">Per-app proxy, LAN bypass, and traffic sniffing</string>
+    <string name="settings_dns_summary">DNS servers, resolution strategies, and FakeDNS</string>
+    <string name="settings_testing">Connection tests</string>
+    <string name="settings_testing_summary">Test URL, scheduled checks, and automatic profile selection</string>
+    <string name="settings_subscriptions_summary">Device name and HWID sent to subscriptions</string>
+    <string name="settings_core">Core and TLS</string>
+    <string name="settings_core_summary">Custom JSON, Clash API, wake lock, and TLS</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_diagnostics_summary">Log level and buffer size</string>
     <string name="edit">Edit</string>
     <string name="share">Share</string>
     <string name="add_profile">Add Profile</string>

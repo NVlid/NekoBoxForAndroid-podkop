@@ -2,41 +2,75 @@ package io.nekohasekai.sagernet.ui
 
 import android.os.Bundle
 import android.view.View
+import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
-import androidx.fragment.app.Fragment
-import androidx.viewpager2.adapter.FragmentStateAdapter
-import com.google.android.material.tabs.TabLayoutMediator
+import androidx.fragment.app.FragmentManager
+import androidx.fragment.app.commit
+import androidx.preference.PreferenceFragmentCompat
 import io.nekohasekai.sagernet.R
-import io.nekohasekai.sagernet.databinding.LayoutToolsBinding
 import io.nekohasekai.sagernet.widget.ListListener
 
-class SettingsFragment : ToolbarFragment(R.layout.layout_tools) {
+/** Settings menu and sub-screens, adapted from ThroneForAndroid. */
+class SettingsFragment : ToolbarFragment(R.layout.layout_config_settings) {
+
+    private val backStackListener = FragmentManager.OnBackStackChangedListener {
+        updateToolbar()
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
         ViewCompat.setOnApplyWindowInsetsListener(view, ListListener)
-        toolbar.setTitle(R.string.settings)
-
-        val pages = listOf<Fragment>(
-            SettingsPreferenceFragment(),
-            AutoUrlTestPreferenceFragment(),
-        )
-        val titles = listOf(
-            getString(R.string.general_settings),
-            getString(R.string.auto_url_test_settings),
-        )
-        val binding = LayoutToolsBinding.bind(view)
-        binding.toolsPager.adapter = SettingsAdapter(pages)
-        TabLayoutMediator(binding.toolsTab, binding.toolsPager) { tab, position ->
-            tab.text = titles[position]
-            tab.view.setOnLongClickListener { true }
-        }.attach()
+        childFragmentManager.addOnBackStackChangedListener(backStackListener)
+        if (childFragmentManager.findFragmentById(R.id.settings) == null) {
+            childFragmentManager.commit {
+                setReorderingAllowed(true)
+                replace(R.id.settings, SettingsPreferenceFragment())
+            }
+        }
+        toolbar.setNavigationOnClickListener {
+            if (!onBackPressed()) {
+                (requireActivity() as MainActivity).binding.drawerLayout.openDrawer(GravityCompat.START)
+            }
+        }
+        updateToolbar()
     }
 
-    inner class SettingsAdapter(private val pages: List<Fragment>) : FragmentStateAdapter(this) {
-        override fun getItemCount() = pages.size
-        override fun createFragment(position: Int) = pages[position]
+    override fun onDestroyView() {
+        childFragmentManager.removeOnBackStackChangedListener(backStackListener)
+        super.onDestroyView()
     }
 
+    internal fun openScreen(key: String) {
+        if (childFragmentManager.isStateSaved) return
+
+        childFragmentManager.commit {
+            setReorderingAllowed(true)
+            replace(R.id.settings, SettingsPreferenceFragment().apply {
+                arguments = Bundle().apply {
+                    putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, key)
+                }
+            })
+            addToBackStack(null)
+        }
+    }
+
+    override fun onBackPressed(): Boolean {
+        if (childFragmentManager.backStackEntryCount == 0) return false
+        childFragmentManager.popBackStack()
+        return true
+    }
+
+    private fun updateToolbar() {
+        val nested = childFragmentManager.backStackEntryCount > 0
+        val current = childFragmentManager.findFragmentById(R.id.settings) as? SettingsPreferenceFragment
+        toolbar.title = current?.preferenceScreen?.title ?: getString(R.string.settings)
+        toolbar.setNavigationIcon(
+            if (nested) R.drawable.baseline_arrow_back_24 else R.drawable.ic_navigation_menu
+        )
+        toolbar.setNavigationContentDescription(
+            if (nested) androidx.appcompat.R.string.abc_action_bar_up_description
+            else R.string.settings_open_drawer
+        )
+    }
 }

@@ -119,6 +119,7 @@ Core:
 
 Android GUI:
 
+- [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) — settings design and navigation adapted for NekoBox-podkop
 - [shadowsocks/shadowsocks-android](https://github.com/shadowsocks/shadowsocks-android)
 - [SagerNet/SagerNet](https://github.com/SagerNet/SagerNet)
 
