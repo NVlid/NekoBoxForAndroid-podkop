@@ -59,11 +59,20 @@ APK собираются workflow **Preview Build** и **Release Build** в GitH
 - TUIC
 - Hysteria 1/2
 - WireGuard
+- AmneziaWG (встроенный, без плагина)
 - Trojan-Go (trojan-go-plugin)
 - NaïveProxy (naive-plugin)
 - Mieru (mieru-plugin)
 
 Для поддержки дополнительных протоколов загрузите плагины со [страницы плагинов NekoBox](https://matsuridayo.github.io/nb4a-plugin/).
+
+### AmneziaWG и AmneziaVPN
+
+- **AmneziaWG:** импортируйте `.conf` из файла или буфера обмена. Для ручного добавления откройте **Добавить профиль → Ручные настройки → AmneziaWG** (сразу после WireGuard) и вставьте содержимое `.conf`.
+- **AmneziaVPN Self-hosted:** импортируйте гостевой ключ `vpn://` или файл `.vpn` для AmneziaWG, WireGuard или одиночного Xray VLESS.
+- Ключи управления сервером, подключения через API Amnezia Free/Premium, OpenVPN и каскады Xray не поддерживаются.
+
+[Технические подробности](docs/EXTERNAL-PROTOCOLS.md#amneziawg-и-amneziavpn).
 
 ### Поддерживаемые форматы подписок
 
@@ -164,11 +173,20 @@ APKs are produced by this repository's **Preview Build** and **Release Build** G
 - TUIC
 - Hysteria 1/2
 - WireGuard
+- AmneziaWG (built in; no plugin required)
 - Trojan-Go (trojan-go-plugin)
 - NaïveProxy (naive-plugin)
 - Mieru (mieru-plugin)
 
 Download plugins for additional protocol support from the [NekoBox plugins page](https://matsuridayo.github.io/nb4a-plugin/).
+
+### AmneziaWG and AmneziaVPN
+
+- **AmneziaWG:** import a `.conf` file or paste its contents from the clipboard. To add a profile manually, open **Add Profile → Manual Settings → AmneziaWG** (just after WireGuard) and paste the `.conf` contents.
+- **AmneziaVPN Self-hosted:** import a `vpn://` guest key or a `.vpn` file for AmneziaWG, WireGuard, or a standalone Xray VLESS profile.
+- Server administration keys, Amnezia Free/Premium API connections, OpenVPN, and Xray chains are unsupported.
+
+[Technical details](docs/EXTERNAL-PROTOCOLS.md#amneziawg-и-amneziavpn) (in Russian).
 
 ### Supported subscription formats
 
