@@ -1,128 +1,210 @@
-# NekoBox for Android (podkop-engine core)
+# NekoBox-podkop
 
 [![API](https://img.shields.io/badge/API-21%2B-brightgreen.svg?style=flat)](https://android-arsenal.com/api?level=21)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-orange.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
-**This is a fork of [NekoBox for Android](https://github.com/MatsuriDayo/NekoBoxForAndroid) whose
-core is the extended [podkop-engine](https://github.com/podkop-net/podkop-engine) sing-box
-(ITDog / podkop) instead of upstream sing-box.**
+[Русская версия](#русская-версия) · [English version](#english-version)
 
-sing-box / universal proxy toolchain for Android, on the podkop core.
+## Русская версия
 
-- Core: [podkop-net/sing-box](https://github.com/podkop-net/sing-box), branch
-  `podkop-engine-1.14` (sing-box 1.14.4 + podkop patches, currently revision r27),
-  with the NekoBox `nekoutils` hooks on top (see `buildScript/lib/core/patches/`).
-- What the core adds over vanilla sing-box: Xray-consistent REALITY
-  (X25519MLKEM768, Xray uTLS fingerprints), the **XHTTP transport**, **VLESS
-  Encryption**, urltest fallback outbounds (`fallbacks`, `urls`, `mode`
-  fastest/loss/balance), remote rule-sets that start empty instead of failing,
-  compact geosite/geoip memory layout, DNS hardening, podkop's connection
-  management and much more — see
-  [docs/FEATURES.md](https://github.com/podkop-net/podkop-engine/blob/main/docs/FEATURES.md)
-  upstream.
-- The app understands podkop share links: `type=xhttp` with `mode`, `host`,
-  `path` and the Xray `extra` JSON, and VLESS links with the `encryption`
-  parameter. The GUI exposes XHTTP mode / extra JSON and the VLESS encryption
-  key per profile.
+**NekoBox-podkop — модификация [NekoBox for Android](https://github.com/MatsuriDayo/NekoBoxForAndroid) с ядром [sing-box-extended](https://github.com/shtorm-7/sing-box-extended).**
 
-Full technical details: [PORTING.md](PORTING.md).
+Приложение представляет собой универсальный набор инструментов проксирования для Android. Ветка `feature/dnscat2-sshuttle` — разработка версии **1.6**.
 
-一款使用扩展 podkop 内核 (ITDog/podkop-engine, sing-box 1.14.4-pdk) 的 Android 通用代理软件.
+> **Использование нейросети.** При разработке этой модификации применялась нейросеть: анализ и перенос кода, исправление ошибок, доработка интерфейса и подготовка документации. Изменения проверялись сборками проекта. Нейросеть не встроена в приложение и не участвует в его работе на устройстве.
 
-## 下载 / Downloads
+### Возможности ядра
 
-Build artifacts are produced by the GitHub Actions workflows of this fork
-(`Preview Build` and `Release Build`, run them manually from the Actions tab).
-No prebuilt APKs are published here.
+- Ядро: [sing-box-extended 1.14.6-extended-2.7.4](https://github.com/shtorm-7/sing-box-extended/releases/tag/v1.14.6-extended-2.7.4) с интеграционными патчами из `buildScript/lib/core/patches/`.
+- Транспорт **XHTTP** и **VLESS Encryption**.
+- Стандартный `urltest` и отдельная группа `fallback` для полных конфигураций sing-box.
+- Встроенные профили dnscat2, sshuttle и AmneziaWG из ветки 1.6.
 
-**Google Play 版本自 2024 年 5 月起已被第三方控制，为非开源版本，请不要下载。**
+Приложение понимает podkop-ссылки с `type=xhttp`, параметрами `mode`, `host`, `path`, Xray `extra` JSON, а также VLESS-ссылки с параметром `encryption`. В настройках профиля доступны режим XHTTP, дополнительный JSON и ключ VLESS Encryption.
 
-**The Google Play version has been controlled by a third party since May 2024 and is a non-open
-source version. Please do not download it.**
+### Дополнительные возможности модификации
 
-## 更新日志 & Telegram 发布频道 / Changelog & Telegram Channel
+- Выбор конкретного профиля для отдельного приложения в режиме VPN.
+- Маршрутизация остального трафика напрямую или через прокси; по умолчанию используется режим **«Напрямую»**.
+- Локальные и удалённые SRS-наборы, включая правила для российских заблокированных доменов, IP-адресов и рекламы.
+- Автоматический URL-пинг и выбор профиля с наименьшей успешной задержкой.
+- Частичный экспорт группы с поиском и фильтром доступных профилей.
+- Стабильный `ANDROID_ID` устройства как HWID по умолчанию при загрузке подписок.
+- Русскоязычный интерфейс для добавленных функций.
 
-https://t.me/Matsuridayo
+Подробности о переносе ядра и сборке: [PORTING.md](PORTING.md).
 
-## 项目主页 & 文档 / Homepage & Documents
+### Загрузка
 
-https://matsuridayo.github.io
+APK собираются workflow **Preview Build** и **Release Build** в GitHub Actions этого репозитория. Workflow можно запустить вручную на вкладке **Actions**; готовые APK появятся в артефактах сборки. Публикация релизов в GitHub Releases не гарантируется.
 
-## 支持的代理协议 / Supported Proxy Protocols
+### Ссылки проекта
 
-* SOCKS (4/4a/5)
-* HTTP(S)
-* SSH
-* Shadowsocks
-* VMess
-* Trojan
-* VLESS (+ Xray XHTTP transport, + VLESS Encryption)
-* AnyTLS
-* ShadowTLS
-* TUIC
-* Hysteria 1/2
-* WireGuard
-* Trojan-Go (trojan-go-plugin)
-* NaïveProxy (naive-plugin)
-* Mieru (mieru-plugin)
+- Исходный код модификации: [NVlid/NekoBoxForAndroid-podkop](https://github.com/NVlid/NekoBoxForAndroid-podkop)
+- Техническая документация: [PORTING.md](PORTING.md)
+- Telegram: [t.me/filialus](https://t.me/filialus)
+- Оригинальный разработчик NekoBox: [MatsuriDayo](https://github.com/MatsuriDayo)
 
-请到[这里](https://matsuridayo.github.io/nb4a-plugin/)下载插件以获得完整的代理支持.
+### Поддерживаемые прокси-протоколы
 
-Please visit [here](https://matsuridayo.github.io/nb4a-plugin/) to download plugins for full proxy
-supports.
+- SOCKS (4/4a/5)
+- HTTP(S)
+- SSH
+- Shadowsocks
+- VMess
+- Trojan
+- VLESS (включая Xray XHTTP и VLESS Encryption)
+- AnyTLS
+- ShadowTLS
+- TUIC
+- Hysteria 1/2
+- WireGuard
+- Trojan-Go (trojan-go-plugin)
+- NaïveProxy (naive-plugin)
+- Mieru (mieru-plugin)
 
-## 支持的订阅格式 / Supported Subscription Format
+Для поддержки дополнительных протоколов загрузите плагины со [страницы плагинов NekoBox](https://matsuridayo.github.io/nb4a-plugin/).
 
-* 一些广泛使用的格式 (如 Shadowsocks, ClashMeta 和 v2rayN)
-* sing-box 出站
+### Поддерживаемые форматы подписок
 
-仅支持解析出站，即节点。分流规则等信息会被忽略。
+- Распространённые форматы, включая Shadowsocks, ClashMeta и v2rayN.
+- Outbound-конфигурации sing-box.
 
-* Some widely used formats (like Shadowsocks, ClashMeta and v2rayN)
-* sing-box outbound
+Импортируются только outbound'ы, то есть узлы. Правила маршрутизации и другая посторонняя информация игнорируются.
 
-Only resolving outbound, i.e. nodes, is supported. Information such as diversion rules are ignored.
+### Сборка из исходного кода
 
-## 捐助 / Donate
+Основные команды:
 
-<details>
+```sh
+./run init action gradle
+./run lib core
+./gradlew app:assemblePreviewRelease
+```
 
-如果这个项目对您有帮助, 可以通过捐赠的方式帮助我们维持这个项目.
+Требования, обновление ядра и структура патчей описаны в [PORTING.md](PORTING.md).
 
-捐赠满等额 50 USD 可以在「[捐赠榜](https://mtrdnt.pages.dev/donation_list)」显示头像, 如果您未被添加到这里,
-欢迎联系我们补充.
+### Благодарности
 
-Donations of 50 USD or more can display your avatar on
-the [Donation List](https://mtrdnt.pages.dev/donation_list). If you are not added here, please
-contact us to add it.
+Ядро:
 
-USDT TRC20
+- [SagerNet/sing-box](https://github.com/SagerNet/sing-box)
+- [shtorm-7/sing-box-extended](https://github.com/shtorm-7/sing-box-extended) — ядро версии 1.6
+- [podkop-net/podkop-engine](https://github.com/podkop-net/podkop-engine) — ядро предыдущей версии
+- [itdoginfo/podkop](https://github.com/itdoginfo/podkop) — проект podkop
 
-`TRhnA7SXE5Sap5gSG3ijxRmdYFiD4KRhPs`
+Android-интерфейс:
 
-XMR
+- [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid)
+- [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) — дизайн и структура экранов настроек, адаптированные для NekoBox-podkop
+- [shadowsocks/shadowsocks-android](https://github.com/shadowsocks/shadowsocks-android)
+- [SagerNet/SagerNet](https://github.com/SagerNet/SagerNet)
 
-`49bwESYQjoRL3xmvTcjZKHEKaiGywjLYVQJMUv79bXonGiyDCs8AzE3KiGW2ytTybBCpWJUvov8SjZZEGg66a4e59GXa6k5`
+Веб-панель:
 
-</details>
+- [Yacd-meta](https://github.com/MetaCubeX/Yacd-meta)
 
-## Credits
+---
+
+<a id="english-version"></a>
+
+## English version
+
+**NekoBox-podkop is a fork of [NekoBox for Android](https://github.com/MatsuriDayo/NekoBoxForAndroid) with the [sing-box-extended](https://github.com/shtorm-7/sing-box-extended) core.**
+
+The app is a universal proxy toolchain for Android. The `feature/dnscat2-sshuttle` branch is the development branch for **1.6**.
+
+> **Use of AI.** A neural network was used while developing this modification for code analysis and porting, bug fixes, UI improvements, and documentation. Changes were verified with project builds. The neural network is not embedded in the app and does not take part in its operation on the device.
+
+### Core features
+
+- Core: [sing-box-extended 1.14.6-extended-2.7.4](https://github.com/shtorm-7/sing-box-extended/releases/tag/v1.14.6-extended-2.7.4) with integration patches from `buildScript/lib/core/patches/`.
+- **XHTTP** transport and **VLESS Encryption**.
+- Standard `urltest` and a separate `fallback` group for full sing-box configurations.
+- Built-in dnscat2, sshuttle, and AmneziaWG profiles from the 1.6 branch.
+
+The app understands podkop share links using `type=xhttp` with `mode`, `host`, `path`, and Xray `extra` JSON, as well as VLESS links with the `encryption` parameter. XHTTP mode, extra JSON, and the VLESS Encryption key are available in each profile's settings.
+
+### Additional modification features
+
+- A specific profile can be assigned to an individual app in VPN mode.
+- Unmatched traffic can be routed directly or through the proxy; **Direct** is the default.
+- Local and remote SRS rule-sets, including rules for Russian blocked domains, IP addresses, and advertisements.
+- Automatic URL testing and selection of the profile with the lowest successful latency.
+- Partial group export with search and an availability filter.
+- The device's stable `ANDROID_ID` is used as the default HWID for subscription requests.
+- Russian localization for the added features.
+
+Core porting and build details: [PORTING.md](PORTING.md).
+
+### Downloads
+
+APKs are produced by this repository's **Preview Build** and **Release Build** GitHub Actions workflows. Run a workflow manually from the **Actions** tab and download the APKs from its artifacts. Publication to GitHub Releases is not guaranteed.
+
+**The original NekoBox version on Google Play has been controlled by a third party since May 2024 and is not open source. Do not download it.**
+
+### Project links
+
+- Modification source code: [NVlid/NekoBoxForAndroid-podkop](https://github.com/NVlid/NekoBoxForAndroid-podkop)
+- Technical documentation: [PORTING.md](PORTING.md)
+- Telegram: [t.me/filialus](https://t.me/filialus)
+- Original NekoBox developer: [MatsuriDayo](https://github.com/MatsuriDayo)
+
+### Supported proxy protocols
+
+- SOCKS (4/4a/5)
+- HTTP(S)
+- SSH
+- Shadowsocks
+- VMess
+- Trojan
+- VLESS (including Xray XHTTP and VLESS Encryption)
+- AnyTLS
+- ShadowTLS
+- TUIC
+- Hysteria 1/2
+- WireGuard
+- Trojan-Go (trojan-go-plugin)
+- NaïveProxy (naive-plugin)
+- Mieru (mieru-plugin)
+
+Download plugins for additional protocol support from the [NekoBox plugins page](https://matsuridayo.github.io/nb4a-plugin/).
+
+### Supported subscription formats
+
+- Widely used formats, including Shadowsocks, ClashMeta, and v2rayN.
+- sing-box outbound configurations.
+
+Only outbounds (nodes) are imported. Routing rules and other unrelated information are ignored.
+
+### Building from source
+
+Main commands:
+
+```sh
+./run init action gradle
+./run lib core
+./gradlew app:assemblePreviewRelease
+```
+
+Requirements, core updates, and the patch layout are documented in [PORTING.md](PORTING.md).
+
+### Credits
 
 Core:
 
 - [SagerNet/sing-box](https://github.com/SagerNet/sing-box)
-- [podkop-net/podkop-engine](https://github.com/podkop-net/podkop-engine) — the extended
-  sing-box of podkop (ITDog), the core of this fork
-- [podkop-net/sing-box](https://github.com/podkop-net/sing-box) — the patched sing-box
-  source the core is built from
-- [itdoginfo/podkop](https://github.com/itdoginfo/podkop) — the podkop project itself
+- [shtorm-7/sing-box-extended](https://github.com/shtorm-7/sing-box-extended) — the 1.6 core
+- [podkop-net/podkop-engine](https://github.com/podkop-net/podkop-engine) — the previous release's core
+- [itdoginfo/podkop](https://github.com/itdoginfo/podkop) — the podkop project
 
 Android GUI:
 
+- [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid)
 - [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) — settings design and navigation adapted for NekoBox-podkop
 - [shadowsocks/shadowsocks-android](https://github.com/shadowsocks/shadowsocks-android)
 - [SagerNet/SagerNet](https://github.com/SagerNet/SagerNet)
 
-Web Dashboard:
+Web dashboard:
 
 - [Yacd-meta](https://github.com/MetaCubeX/Yacd-meta)

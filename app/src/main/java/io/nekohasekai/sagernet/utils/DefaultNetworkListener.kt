@@ -12,6 +12,8 @@ import android.os.Looper
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
+import libcore.Libcore
+import java.net.NetworkInterface
 
 object DefaultNetworkListener {
     // Keep listener registration and updates ordered on the main thread.
@@ -31,8 +33,7 @@ object DefaultNetworkListener {
         if (listeners.remove(key) == null || listeners.isNotEmpty()) return@onMainDispatcher
         val registration = callback
         callback = null
-        currentNetwork = null
-        currentLink = null
+        update(null, null)
         registration?.let(SagerNet.connectivity::unregisterNetworkCallback)
     }
 
@@ -41,6 +42,14 @@ object DefaultNetworkListener {
         currentNetwork = network
         currentLink = link
         listeners.values.forEach { it(network, link) }
+        when {
+            network == null -> Libcore.updateDefaultInterface("", 0)
+            link?.interfaceName != null -> {
+                val name = link.interfaceName
+                val index = runCatching { NetworkInterface.getByName(name)?.index }.getOrNull()
+                Libcore.updateDefaultInterface(name, index ?: 0)
+            }
+        }
     }
 
     private class Callback : ConnectivityManager.NetworkCallback() {

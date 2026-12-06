@@ -1,61 +1,45 @@
 #!/bin/bash
 set -e
 
-source "buildScript/init/env.sh"
-ENV_NB4A=1
 source "buildScript/lib/core/get_source_env.sh"
 
-REPO_ROOT="$(pwd)"
-pushd ..
+patches=("$PWD"/buildScript/lib/core/patches/*.patch)
 
-####
-# Extended core: podkop-engine (ITDog), the sing-box fork used by podkop.
-# https://github.com/podkop-net/sing-box (branch podkop-engine-1.14)
-####
-
-if [ ! -d "sing-box" ]; then
-  git clone --no-checkout https://github.com/podkop-net/sing-box.git
-fi
-pushd sing-box
-# Re-runs: drop the previously applied nekoutils patches and any leftovers so
-# the checkout is clean and the patches below always apply.
-git fetch origin "$COMMIT_SING_BOX" --depth 1 2>/dev/null || true
-git checkout -f "$COMMIT_SING_BOX" 2>/dev/null || git checkout "$COMMIT_SING_BOX"
-git clean -fdx 2>/dev/null || true
-popd
-
-# NekoBox-specific hooks (nekoutils): geoip:/geosite: rule-sets and
-# selector callbacks used by libcore.
-pushd sing-box
-if git apply --check "$REPO_ROOT"/buildScript/lib/core/patches/*.patch 2>/dev/null; then
-  git apply "$REPO_ROOT"/buildScript/lib/core/patches/*.patch
-else
-  # Re-applied? Only treat it as an error when the hook package is absent.
-  if [ ! -f nekoutils/callback.go ]; then
-    echo ">> failed to apply nekoutils patches"
-    git apply --verbose "$REPO_ROOT"/buildScript/lib/core/patches/*.patch
+checkout_source() {
+  local directory="$1" repository="$2" commit="$3"
+  if [ ! -e "$directory" ]; then
+    git init --initial-branch=main "$directory"
+  fi
+  if [ ! -e "$directory/.git" ]; then
+    echo "Expected a Git checkout at $PWD/$directory" >&2
     exit 1
   fi
-  echo ">> nekoutils patches already applied"
+  if ! git -C "$directory" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    git -C "$directory" fetch --depth 1 "$repository" "$commit"
+  fi
+  if [ "$(git -C "$directory" rev-parse --verify HEAD 2>/dev/null)" != "$commit" ]; then
+    git -C "$directory" checkout --detach "$commit"
+  fi
+}
+
+pushd ..
+checkout_source sing-box-extended "$SING_BOX_REPO" "$COMMIT_SING_BOX"
+pushd sing-box-extended
+
+# An existing checkout can already have an earlier subset of the patches.
+missing_patches=()
+for patch in "${patches[@]}"; do
+  if git apply --check "$patch" 2>/dev/null; then
+    missing_patches+=("$patch")
+  elif ! git apply --reverse --check "$patch" 2>/dev/null; then
+    git apply --check --verbose "$patch"
+    exit 1
+  fi
+done
+if ((${#missing_patches[@]})); then
+  git apply "${missing_patches[@]}"
 fi
 popd
 
-# Write the core version, podkop-engine style:
-# `sing-box version` will print the version set in get_source_env.sh.
-pushd sing-box
-perl -pi -e 's/var Version = "unknown"/var Version = "$ENV{CORE_VERSION}"/' constant/version.go
-popd
-
-####
-
-if [ ! -d "libneko" ]; then
-  git clone --no-checkout https://github.com/MatsuriDayo/libneko.git
-fi
-pushd libneko
-git fetch origin "$COMMIT_LIBNEKO" --depth 1 2>/dev/null || true
-git checkout -f "$COMMIT_LIBNEKO" 2>/dev/null || git checkout "$COMMIT_LIBNEKO"
-popd
-
-####
-
+checkout_source libneko https://github.com/MatsuriDayo/libneko.git "$COMMIT_LIBNEKO"
 popd

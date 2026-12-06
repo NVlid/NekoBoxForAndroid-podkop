@@ -12,12 +12,14 @@ import (
 
 	"github.com/matsuridayo/libneko/neko_log"
 	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
 	sblog "github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	N "github.com/sagernet/sing/common/network"
+	"golang.org/x/sys/unix"
 )
 
 var _ adapter.PlatformInterface = (*boxPlatformInterfaceWrapper)(nil)
@@ -42,6 +44,10 @@ func (w *boxPlatformInterfaceWrapper) AutoDetectInterfaceControl(fd int) error {
 	}
 	// bg process call VPNService
 	return intfBox.AutoDetectInterfaceControl(int32(fd))
+}
+
+func (w *boxPlatformInterfaceWrapper) BindInterfaceControl(fd int, interfaceName string) error {
+	return unix.BindToDevice(fd, interfaceName)
 }
 
 func (w *boxPlatformInterfaceWrapper) UsePlatformInterface() bool {
@@ -76,11 +82,15 @@ func (w *boxPlatformInterfaceWrapper) ProcessPlatformOptions(options option.TunP
 }
 
 func (w *boxPlatformInterfaceWrapper) UsePlatformDefaultInterfaceMonitor() bool {
-	return true
+	return C.IsAndroid
 }
 
 func (w *boxPlatformInterfaceWrapper) CreateDefaultInterfaceMonitor(l logger.Logger) tun.DefaultInterfaceMonitor {
-	return &interfaceMonitorStub{}
+	return &androidInterfaceMonitor{}
+}
+
+func (w *boxPlatformInterfaceWrapper) HandlesNetworkConnectionReset() bool {
+	return C.IsAndroid
 }
 
 func (w *boxPlatformInterfaceWrapper) UsePlatformNetworkInterfaces() bool {
@@ -107,14 +117,14 @@ func (w *boxPlatformInterfaceWrapper) RequestPermissionForWIFIState() error {
 }
 
 func (w *boxPlatformInterfaceWrapper) UsePlatformWIFIMonitor() bool {
-	return true
+	return intfBox != nil
 }
 
 func (w *boxPlatformInterfaceWrapper) ReadWIFIState(ctx context.Context) adapter.WIFIState {
-	state := strings.Split(intfBox.WIFIState(), ",")
+	ssid, bssid, _ := strings.Cut(intfBox.WIFIState(), ",")
 	return adapter.WIFIState{
-		SSID:  state[0],
-		BSSID: state[1],
+		SSID:  ssid,
+		BSSID: bssid,
 	}
 }
 

@@ -1,0 +1,16 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] xhttp: allow options that omit the default padding range
+
+Existing profiles may omit x_padding_bytes, including in the optional
+download settings. Leave the zero range for the transport to use its
+normal default, while rejecting invalid custom ranges.
+
+diff --git a/option/v2ray_transport.go b/option/v2ray_transport.go
+--- a/option/v2ray_transport.go
++++ b/option/v2ray_transport.go
+@@ -242,3 +242,4 @@
+-	if options.XPaddingBytes.From <= 0 || options.XPaddingBytes.To <= 0 {
++	padding := options.XPaddingBytes
++	if (padding.From != 0 || padding.To != 0) && (padding.From <= 0 || padding.To <= 0) {
+ 		return E.New("x_padding_bytes cannot be disabled")
+ 	}

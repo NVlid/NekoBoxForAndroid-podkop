@@ -1,0 +1,19 @@
+Subject: [PATCH] allow the Android app to own connection resets
+
+diff --git a/route/network.go b/route/network.go
+index 7275ede..97c9007 100644
+--- a/route/network.go
++++ b/route/network.go
+@@ -499,7 +499,11 @@ func (r *NetworkManager) FlushSystemDNSCache() {
+ func (r *NetworkManager) notifyInterfaceUpdate(_ *control.Interface, _ int) {
+ 	r.interfaceUpdateAccess.Lock()
+ 	defer r.interfaceUpdateAccess.Unlock()
+-	r.networkResetPending = true
++	// Platforms can handle connection resets themselves, while still providing
++	// link state for NetworkPause, NetworkWake and interface-dependent rules.
++	if platform, ok := r.platformInterface.(interface{ HandlesNetworkConnectionReset() bool }); !ok || !platform.HandlesNetworkConnectionReset() {
++		r.networkResetPending = true
++	}
+ 	if r.startedCtx != nil {
+ 		r.dispatchInterfaceUpdateLocked()
+ 	}

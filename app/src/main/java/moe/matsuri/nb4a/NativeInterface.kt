@@ -69,10 +69,12 @@ class NativeInterface : BoxPlatformInterface, NB4AInterface {
 
     // TODO: 'getter for connectionInfo: WifiInfo!' is deprecated
     override fun wifiState(): String {
-        val wifiManager =
-            app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val connectionInfo = wifiManager.connectionInfo
-        return "${connectionInfo.ssid},${connectionInfo.bssid}"
+        val connectionInfo = runCatching {
+            val wifiManager =
+                app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifiManager.connectionInfo
+        }.getOrNull() ?: return ","
+        return "${connectionInfo.ssid.orEmpty()},${connectionInfo.bssid.orEmpty()}"
     }
 
     // nb4a interface

@@ -20,7 +20,7 @@ diff --git a/protocol/ssh/outbound.go b/protocol/ssh/outbound.go
  
  	if s.client != nil {
  		s.streams++
-@@ -165,9 +169,6 @@
+@@ -164,9 +168,6 @@
  		ClientVersion:     s.clientVersion,
  		HostKeyAlgorithms: s.hostKeyAlgorithms,
  		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {

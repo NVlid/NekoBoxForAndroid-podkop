@@ -1,45 +1,97 @@
 package libcore
 
 import (
+	"sync"
+
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/x/list"
 )
 
-// wtf
+var androidInterfaces = struct {
+	sync.Mutex
+	current  *control.Interface
+	monitors map[*androidInterfaceMonitor]struct{}
+}{monitors: make(map[*androidInterfaceMonitor]struct{})}
 
-type interfaceMonitorStub struct{}
+// UpdateDefaultInterface receives updates from Android's ConnectivityManager.
+// An empty name reports that no upstream network is available.
+func UpdateDefaultInterface(name string, index int32) {
+	androidInterfaces.Lock()
+	previous := androidInterfaces.current
+	if (previous == nil && name == "") ||
+		(previous != nil && previous.Name == name && previous.Index == int(index)) {
+		androidInterfaces.Unlock()
+		return
+	}
+	var current *control.Interface
+	if name != "" {
+		current = &control.Interface{Name: name, Index: int(index)}
+	}
+	androidInterfaces.current = current
+	var callbacks []tun.DefaultInterfaceUpdateCallback
+	for monitor := range androidInterfaces.monitors {
+		callbacks = append(callbacks, monitor.callbacks.Array()...)
+	}
+	androidInterfaces.Unlock()
+	for _, callback := range callbacks {
+		callback(current, 0)
+	}
+}
 
-func (s *interfaceMonitorStub) Start() error {
+type androidInterfaceMonitor struct {
+	callbacks list.List[tun.DefaultInterfaceUpdateCallback]
+	tunNames  []string
+}
+
+func (s *androidInterfaceMonitor) Start() error {
+	androidInterfaces.Lock()
+	androidInterfaces.monitors[s] = struct{}{}
+	androidInterfaces.Unlock()
 	return nil
 }
 
-func (s *interfaceMonitorStub) Close() error {
+func (s *androidInterfaceMonitor) Close() error {
+	androidInterfaces.Lock()
+	delete(androidInterfaces.monitors, s)
+	androidInterfaces.Unlock()
 	return nil
 }
 
-func (s *interfaceMonitorStub) DefaultInterface() *control.Interface {
-	return nil
+func (s *androidInterfaceMonitor) DefaultInterface() *control.Interface {
+	androidInterfaces.Lock()
+	defer androidInterfaces.Unlock()
+	return androidInterfaces.current
 }
 
-func (s *interfaceMonitorStub) OverrideAndroidVPN() bool {
+func (s *androidInterfaceMonitor) OverrideAndroidVPN() bool {
 	return false
 }
 
-func (s *interfaceMonitorStub) AndroidVPNEnabled() bool {
+func (s *androidInterfaceMonitor) AndroidVPNEnabled() bool {
 	return false
 }
 
-func (s *interfaceMonitorStub) RegisterCallback(callback tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {
-	return nil
+func (s *androidInterfaceMonitor) RegisterCallback(callback tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {
+	androidInterfaces.Lock()
+	defer androidInterfaces.Unlock()
+	return s.callbacks.PushBack(callback)
 }
 
-func (s *interfaceMonitorStub) UnregisterCallback(element *list.Element[tun.DefaultInterfaceUpdateCallback]) {
+func (s *androidInterfaceMonitor) UnregisterCallback(element *list.Element[tun.DefaultInterfaceUpdateCallback]) {
+	androidInterfaces.Lock()
+	s.callbacks.Remove(element)
+	androidInterfaces.Unlock()
 }
 
-func (s *interfaceMonitorStub) RegisterMyInterface(interfaceName string) {
+func (s *androidInterfaceMonitor) RegisterMyInterface(interfaceName string) {
+	androidInterfaces.Lock()
+	s.tunNames = append(s.tunNames, interfaceName)
+	androidInterfaces.Unlock()
 }
 
-func (s *interfaceMonitorStub) MyInterfaces() []string {
-	return nil
+func (s *androidInterfaceMonitor) MyInterfaces() []string {
+	androidInterfaces.Lock()
+	defer androidInterfaces.Unlock()
+	return append([]string(nil), s.tunNames...)
 }

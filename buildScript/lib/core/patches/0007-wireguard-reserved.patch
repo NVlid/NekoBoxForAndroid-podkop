@@ -1,0 +1,209 @@
+Subject: [PATCH] restore WireGuard peer reserved bytes
+
+diff --git a/option/wireguard.go b/option/wireguard.go
+index ca965e3..4966186 100644
+--- a/option/wireguard.go
++++ b/option/wireguard.go
+@@ -32,6 +32,7 @@ type WireGuardPeer struct {
+ 	PreSharedKey                string                           `json:"pre_shared_key,omitempty"`
+ 	AllowedIPs                  badoption.Listable[netip.Prefix] `json:"allowed_ips,omitempty"`
+ 	PersistentKeepaliveInterval uint16                           `json:"persistent_keepalive_interval,omitempty"`
++	Reserved                    []uint8                          `json:"reserved,omitempty"`
+ }
+ 
+ type WireGuardAmnezia struct {
+diff --git a/protocol/wireguard/endpoint.go b/protocol/wireguard/endpoint.go
+index 9bdef94..5df993d 100644
+--- a/protocol/wireguard/endpoint.go
++++ b/protocol/wireguard/endpoint.go
+@@ -153,6 +153,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
+ 				PreSharedKey:                it.PreSharedKey,
+ 				AllowedIPs:                  it.AllowedIPs,
+ 				PersistentKeepaliveInterval: it.PersistentKeepaliveInterval,
++				Reserved:                    it.Reserved,
+ 			}
+ 		}),
+ 		Workers:                    options.Workers,
+diff --git a/transport/wireguard/endpoint.go b/transport/wireguard/endpoint.go
+index 33055f3..d93a7f6 100644
+--- a/transport/wireguard/endpoint.go
++++ b/transport/wireguard/endpoint.go
+@@ -81,6 +81,13 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
+ 		if len(rawPeer.AllowedIPs) == 0 {
+ 			return nil, E.New("missing allowed ips for peer ", peerIndex)
+ 		}
++		if len(rawPeer.Reserved) != 0 && len(rawPeer.Reserved) != len(peer.reserved) {
++			return nil, E.New("reserved must have three bytes for peer ", peerIndex)
++		}
++		copy(peer.reserved[:], rawPeer.Reserved)
++		if peer.reserved != [3]byte{} && options.Amnezia != nil {
++			return nil, E.New("reserved conflicts with AmneziaWG message headers")
++		}
+ 		peers = append(peers, peer)
+ 	}
+ 	var allowedPrefixBuilder netipx.IPSetBuilder
+@@ -147,6 +154,11 @@ func (e *Endpoint) Start(postStart bool) error {
+ 		}
+ 		bind = NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination)
+ 	}
++	var reserved *reservedBind
++	if common.Any(e.peers, func(peer peerConfig) bool { return peer.reserved != [3]byte{} }) {
++		reserved = newReservedBind(bind, e.peers)
++		bind = reserved
++	}
+ 	err := e.tunDevice.Start()
+ 	if err != nil {
+ 		return err
+@@ -161,7 +173,7 @@ func (e *Endpoint) Start(postStart bool) error {
+ 	}
+ 	wgDevice := device.NewDevice(e.options.Context, e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
+ 	e.tunDevice.SetDevice(wgDevice)
+-	domainPeers := make(map[device.NoisePublicKey]*peerConfig)
++	domainPeers := make(map[device.NoisePublicKey]int)
+ 	for peerIndex, peer := range e.peers {
+ 		if !peer.destination.IsDomain() {
+ 			continue
+@@ -172,14 +184,15 @@ func (e *Endpoint) Start(postStart bool) error {
+ 			wgDevice.Close()
+ 			return E.Cause(err, "decode public key for peer ", peerIndex)
+ 		}
+-		domainPeers[publicKey] = &e.peers[peerIndex]
++		domainPeers[publicKey] = peerIndex
+ 	}
+ 	if len(domainPeers) > 0 {
+ 		wgDevice.SetEndpointResolverFunc(func(publicKey device.NoisePublicKey) ([]conn.Endpoint, error) {
+-			peer, found := domainPeers[publicKey]
++			peerIndex, found := domainPeers[publicKey]
+ 			if !found {
+ 				return nil, nil
+ 			}
++			peer := &e.peers[peerIndex]
+ 			addresses, lookupErr := e.options.ResolvePeer(peer.destination.Fqdn)
+ 			if lookupErr != nil {
+ 				return nil, lookupErr
+@@ -193,6 +206,9 @@ func (e *Endpoint) Start(postStart bool) error {
+ 				}
+ 				endpoints = append(endpoints, endpoint)
+ 			}
++			if reserved != nil && peer.reserved != [3]byte{} {
++				reserved.setResolvedEndpoints(peerIndex, endpoints)
++			}
+ 			return endpoints, nil
+ 		})
+ 	}
+@@ -371,6 +387,7 @@ type peerConfig struct {
+ 	preSharedKeyHex string
+ 	allowedIPs      []netip.Prefix
+ 	keepalive       uint16
++	reserved        [3]byte
+ }
+ 
+ func (c peerConfig) GenerateIpcLines() string {
+diff --git a/transport/wireguard/endpoint_options.go b/transport/wireguard/endpoint_options.go
+index 83cc684..1c8917e 100644
+--- a/transport/wireguard/endpoint_options.go
++++ b/transport/wireguard/endpoint_options.go
+@@ -48,6 +48,7 @@ type PeerOptions struct {
+ 	PreSharedKey                string
+ 	AllowedIPs                  []netip.Prefix
+ 	PersistentKeepaliveInterval uint16
++	Reserved                    []uint8
+ }
+ 
+ type AmneziaOptions struct {
+diff --git a/transport/wireguard/reserved_bind.go b/transport/wireguard/reserved_bind.go
+new file mode 100644
+index 0000000..02d830d
+--- /dev/null
++++ b/transport/wireguard/reserved_bind.go
+@@ -0,0 +1,90 @@
++package wireguard
++
++import (
++	"sync"
++
++	"github.com/sagernet/wireguard-go/conn"
++)
++
++// reservedBind keeps legacy WireGuard peer headers outside the device's
++// message encoding. It works with both native UDP and detoured sockets.
++type reservedBind struct {
++	conn.Bind
++	mu       sync.RWMutex
++	peers    []peerConfig
++	resolved [][]string
++	headers  map[string][3]byte
++}
++
++func newReservedBind(bind conn.Bind, peers []peerConfig) *reservedBind {
++	b := &reservedBind{
++		Bind:     bind,
++		peers:    peers,
++		resolved: make([][]string, len(peers)),
++		headers:  make(map[string][3]byte),
++	}
++	b.updateHeaders()
++	return b
++}
++
++func (b *reservedBind) setResolvedEndpoints(peerIndex int, endpoints []conn.Endpoint) {
++	addresses := make([]string, len(endpoints))
++	for i, endpoint := range endpoints {
++		addresses[i] = endpoint.DstToString()
++	}
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	b.resolved[peerIndex] = addresses
++	b.updateHeaders()
++}
++
++func (b *reservedBind) updateHeaders() {
++	clear(b.headers)
++	for i, peer := range b.peers {
++		if peer.reserved == [3]byte{} {
++			continue
++		}
++		if peer.endpoint.IsValid() {
++			b.headers[peer.endpoint.String()] = peer.reserved
++		}
++		for _, address := range b.resolved[i] {
++			b.headers[address] = peer.reserved
++		}
++	}
++}
++
++func (b *reservedBind) header(endpoint conn.Endpoint) [3]byte {
++	b.mu.RLock()
++	defer b.mu.RUnlock()
++	return b.headers[endpoint.DstToString()]
++}
++
++func (b *reservedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
++	receivers, actualPort, err := b.Bind.Open(port)
++	if err != nil {
++		return nil, 0, err
++	}
++	for i, receive := range receivers {
++		receivers[i] = func(packets [][]byte, sizes []int, endpoints []conn.Endpoint) (int, error) {
++			count, receiveErr := receive(packets, sizes, endpoints)
++			for j := 0; j < count; j++ {
++				if sizes[j] >= 4 && endpoints[j] != nil && b.header(endpoints[j]) != [3]byte{} {
++					clear(packets[j][1:4])
++				}
++			}
++			return count, receiveErr
++		}
++	}
++	return receivers, actualPort, nil
++}
++
++func (b *reservedBind) Send(packets [][]byte, endpoint conn.Endpoint, offset int) error {
++	if header := b.header(endpoint); header != [3]byte{} {
++		for _, packet := range packets {
++			if len(packet) >= offset+4 {
++				copy(packet[offset+1:offset+4], header[:])
++			}
++		}
++	}
++	return b.Bind.Send(packets, endpoint, offset)
++}
