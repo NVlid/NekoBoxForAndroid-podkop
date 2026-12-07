@@ -38,8 +38,13 @@ jobs:
           # gomobile-matsuri (master2) is incompatible with Go 1.27+
           # (GODEBUG gotypesalias removal), so pin to the 1.26 line.
           go-version: '1.26.x'
+          cache-dependency-path: |
+            libcore/go.sum
+            dnscat2/go.sum
       - name: Native Build
         if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GOPROXY: 'https://proxy.golang.org|direct'
         run: ./run lib core
   build:
     name: Build OSS APK
