@@ -102,9 +102,12 @@ jobs:
           echo "ndk.dir=${ANDROID_HOME}/ndk/25.0.8775105" >> local.properties
           export LOCAL_PROPERTIES="${{ secrets.LOCAL_PROPERTIES }}"
           ./run init action gradle
+          python3 buildScript/check_native_abis.py app/libs/libcore.aar
           ./gradlew app:assemblePreviewRelease --stacktrace
+          python3 buildScript/check_native_abis.py app/build/outputs/apk/preview/release/*.apk
           # debug-signed variant, installable without any keystore secrets
           ./gradlew app:assembleOssDebug --stacktrace
+          python3 buildScript/check_native_abis.py app/build/outputs/apk/oss/debug/*.apk
           ./gradlew app:testOssDebugUnitTest --stacktrace
       - name: Check Room migration schema and existing data
         run: python3 buildScript/check_room_tunnel_schema.py

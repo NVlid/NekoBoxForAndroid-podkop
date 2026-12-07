@@ -32,7 +32,6 @@ import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.databinding.LayoutRouteItemBinding
 import io.nekohasekai.sagernet.ktx.FixedLinearLayoutManager
 import io.nekohasekai.sagernet.ktx.dp2px
-import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.widget.ListListener
 import io.nekohasekai.sagernet.widget.UndoSnackbarManager
 import kotlinx.coroutines.launch
@@ -182,12 +181,10 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile_rules)
             .setPositiveButton(R.string.yes) { _, _ ->
                 undoManager.flush()
                 adapter.flushRemovals()
-                rulesDao.deleteProfileRules(profile.id)
-                if (profile.id == RouteProfile.DEFAULT_ID) {
-                    DataStore.rulesFirstCreate = false
-                    runOnDefaultDispatcher { ProfileManager.getRules() }
+                lifecycleScope.launch {
+                    ProfileManager.resetRules(profile.id)
+                    markChanged()
                 }
-                markChanged()
             }
             .setNegativeButton(R.string.no, null)
             .show()

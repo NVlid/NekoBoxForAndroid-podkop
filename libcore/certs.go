@@ -3,21 +3,31 @@ package libcore
 import (
 	"crypto/x509"
 	"log"
+	"os"
+	"strings"
+	"sync"
 )
 
-// updateRootCACerts replaces the fallback root CA pool with the certificates
-// from the external ca.pem, so that certificates pinned by the user are
-// trusted by the whole process.
-//
-// Go >= 1.24 provides x509.SetFallbackRoots for exactly this; the old
-// implementation linked crypto/x509.systemRoots with //go:linkname, which the
-// Go 1.25 linker check (checklinkname) rejects.
+var installRootCAs sync.Once
+
 func updateRootCACerts(pem []byte) {
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		log.Println("failed to append certificates from pem")
-		return
-	}
-	x509.SetFallbackRoots(roots)
-	log.Println("external ca.pem was loaded")
+	installRootCAs.Do(func() {
+		roots, err := x509.SystemCertPool()
+		if err != nil {
+			log.Printf("failed to load system certificates: %v", err)
+			return
+		}
+		if !roots.AppendCertsFromPEM(pem) {
+			log.Println("failed to append certificates from pem")
+			return
+		}
+		// Make Go use the combined pool even when system roots are available.
+		godebug := strings.Trim(os.Getenv("GODEBUG")+",x509usefallbackroots=1", ",")
+		if err := os.Setenv("GODEBUG", godebug); err != nil {
+			log.Printf("failed to enable the combined certificate pool: %v", err)
+			return
+		}
+		x509.SetFallbackRoots(roots)
+		log.Println("external ca.pem was loaded")
+	})
 }

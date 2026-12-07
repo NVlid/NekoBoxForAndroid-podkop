@@ -177,7 +177,9 @@ object RouteProfiles {
         })
     }
 
-    fun restore(options: JSONObject?, rules: List<RuleEntity>) {
+    internal data class Backup(val profiles: List<RouteProfile>, val rules: List<RuleEntity>, val activeId: Long)
+
+    internal fun readBackup(options: JSONObject?, rules: List<RuleEntity>): Backup {
         val entries = options?.getJSONArray("profiles") ?: JSONArray()
         val profiles = (0 until entries.length()).map {
             val entry = entries.getJSONObject(it)
@@ -190,14 +192,17 @@ object RouteProfiles {
             val id = assignments?.optLong(rule.id.toString())?.takeIf(profileIds::contains)
             rule.copy(routeProfileId = id ?: RouteProfile.DEFAULT_ID)
         }
-        SagerDatabase.instance.runInTransaction {
-            SagerDatabase.rulesDao.reset()
-            store.reset()
-            profiles.forEach { store.insert(it) }
-            store.ensureDefault()
-            SagerDatabase.rulesDao.insert(restoredRules)
-        }
-        DataStore.activeRouteProfile = options?.optLong("active")?.takeIf(profileIds::contains) ?: RouteProfile.DEFAULT_ID
+        val activeId = options?.optLong("active")?.takeIf(profileIds::contains) ?: RouteProfile.DEFAULT_ID
+        return Backup(profiles, restoredRules, activeId)
+    }
+
+    // Part of the same SagerDatabase transaction as restoring proxies and groups.
+    internal fun restore(backup: Backup) {
+        SagerDatabase.rulesDao.reset()
+        store.reset()
+        backup.profiles.forEach { store.insert(it) }
+        store.ensureDefault()
+        SagerDatabase.rulesDao.insert(backup.rules)
     }
 
     internal fun RouteProfile.toJson() = JSONObject().apply {

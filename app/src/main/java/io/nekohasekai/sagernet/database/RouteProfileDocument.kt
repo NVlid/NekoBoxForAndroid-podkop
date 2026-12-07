@@ -73,9 +73,11 @@ internal object RouteProfileDocument {
         }
 
     fun encode(profile: RouteProfile, rules: List<RuleEntity>): String = with(RouteProfiles) {
+        val proxies by lazy { SagerDatabase.proxyDao.getAll() }
+        val groupNames by lazy { SagerDatabase.groupDao.allGroups().associate { it.id to it.name.orEmpty() } }
         profile.copy(sourceUrl = null, autoUpdate = false).toJson().apply {
             put("kind", NEKO_KIND)
-            put("v", 1)
+            put("v", 2)
             put("defaultRoute", profile.defaultRoute ?: DataStore.defaultRoute)
             put("rules", JSONArray().apply {
                 for (rule in rules) put(JSONObject().apply {
@@ -94,9 +96,22 @@ internal object RouteProfileDocument {
                         0L -> "proxy"
                         -1L -> "direct"
                         -2L -> "block"
-                        else -> checkNotNull(ProfileManager.getProfile(rule.outbound)) {
-                            "Missing outbound for ${rule.displayName()}"
-                        }.displayName()
+                        else -> {
+                            val proxy = checkNotNull(proxies.find { it.id == rule.outbound }) {
+                                "Missing outbound for ${rule.displayName()}"
+                            }
+                            val name = proxy.displayName()
+                            val matches = proxies.filter { it.displayName() == name }
+                            JSONObject().put("name", name).apply {
+                                if (matches.size > 1) {
+                                    val group = groupNames[proxy.groupId].orEmpty()
+                                    check(matches.count { groupNames[it.groupId].orEmpty() == group } == 1) {
+                                        "Ambiguous outbound for ${rule.displayName()}: $name"
+                                    }
+                                    put("group", group)
+                                }
+                            }
+                        }
                     })
                 })
             })
@@ -117,13 +132,20 @@ internal object RouteProfileDocument {
             else -> trimmed
         }
         val root = JSONTokener(json).nextValue()
-        val outboundIds = SagerDatabase.proxyDao.getAll().groupBy { it.displayName() }
+        val outboundIds by lazy { SagerDatabase.proxyDao.getAll().groupBy { it.displayName() } }
+        val groupNames by lazy { SagerDatabase.groupDao.allGroups().associate { it.id to it.name.orEmpty() } }
+        fun proxyId(name: String, group: String? = null): Long {
+            val matches = outboundIds[name].orEmpty().filter {
+                group == null || groupNames[it.groupId].orEmpty() == group
+            }
+            return requireNotNull(matches.singleOrNull()) { "Missing or ambiguous outbound: $name" }.id
+        }
         fun namedOutbound(name: String): Long = when (name) {
             "proxy", "" -> 0
             "direct" -> -1
             "block" -> -2
             "warp-bypass" -> error("WARP bypass is not available in this app")
-            else -> requireNotNull(outboundIds[name]?.singleOrNull()) { "Missing or ambiguous outbound: $name" }.id
+            else -> proxyId(name)
         }
         return when {
             root is JSONArray -> Document(
@@ -147,7 +169,7 @@ internal object RouteProfileDocument {
                     root.getJSONArray("rules").mapRules { throneRule(it, ::namedOutbound) },
                 )
             }
-            root is JSONObject && root.optString("kind") == NEKO_KIND && root.optInt("v") == 1 ->
+            root is JSONObject && root.optString("kind") == NEKO_KIND && root.optInt("v") in 1..2 ->
                 Document(
                     RouteProfiles.profileFromJson(root).copy(sourceUrl = null, autoUpdate = false),
                     root.getJSONArray("rules").mapRules {
@@ -162,7 +184,18 @@ internal object RouteProfileDocument {
                             network = it.optString("network"),
                             source = it.optString("source"),
                             protocol = it.optString("protocol"),
-                            outbound = namedOutbound(it.optString("outbound")),
+                            outbound = if (root.optInt("v") == 1) {
+                                namedOutbound(it.optString("outbound"))
+                            } else when (val value = it.get("outbound")) {
+                                "proxy" -> 0
+                                "direct" -> -1
+                                "block" -> -2
+                                is JSONObject -> proxyId(
+                                    value.getString("name"),
+                                    if (value.has("group")) value.getString("group") else null,
+                                )
+                                else -> error("Invalid outbound")
+                            },
                             packages = it.values("packages").toSet(),
                         )
                     },

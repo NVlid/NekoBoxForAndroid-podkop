@@ -23,6 +23,7 @@ go test -tags="$tags" -ldflags="$ldflags" ./... || exit 1
 
 export GOBIND=gobind-matsuri
 "$GOPATH"/bin/gomobile-matsuri bind -v -androidapi 21 -cache "$(realpath $BUILD)" -trimpath -ldflags="-s -w $ldflags" -tags="$tags" . || exit 1
+python3 ../buildScript/check_native_abis.py libcore.aar || exit 1
 rm -r libcore-sources.jar
 
 proj=../app/libs

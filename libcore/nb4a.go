@@ -73,16 +73,15 @@ func InitCore(process, cachePath, internalAssets, externalAssets string,
 	// nekoutils
 	nekoutils.Selector_OnProxySelected = intfNB4A.Selector_OnProxySelected
 
+	// Install the extra roots before callers can start TLS connections.
+	if pem, err := os.ReadFile(filepath.Join(externalAssetsPath, "ca.pem")); err == nil {
+		updateRootCACerts(pem)
+	}
+
 	// Set up some component
 	go func() {
 		defer device.DeferPanicToError("InitCore-go", func(err error) { log.Println(err) })
 		device.GoDebug(process)
-
-		// certs
-		pem, err := os.ReadFile(externalAssetsPath + "ca.pem")
-		if err == nil {
-			updateRootCACerts(pem)
-		}
 
 		// bg
 		if isBgProcess {

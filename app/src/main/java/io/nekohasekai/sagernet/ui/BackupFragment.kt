@@ -268,66 +268,54 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     fun finishImport(
         content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean
     ) {
-        if (profile && content.has("profiles")) {
-            val profiles = mutableListOf<ProxyEntity>()
-            val jsonProfiles = content.getJSONArray("profiles")
-            for (i in 0 until jsonProfiles.length()) {
-                val data = Util.b64Decode(jsonProfiles[i] as String)
-                val parcel = Parcel.obtain()
-                parcel.unmarshall(data, 0, data.size)
-                parcel.setDataPosition(0)
-                profiles.add(ProxyEntity.CREATOR.createFromParcel(parcel))
-                parcel.recycle()
-            }
-            SagerDatabase.proxyDao.reset()
-            SagerDatabase.proxyDao.insert(profiles)
+        val restoreProfiles = profile && content.has("profiles")
+        val profiles = if (restoreProfiles) readParcels(content, "profiles", ProxyEntity.CREATOR::createFromParcel) else null
+        val groups = if (restoreProfiles) readParcels(content, "groups", ProxyGroup.CREATOR::createFromParcel) else null
+        val rules = if (rule && content.has("rules")) readParcels(content, "rules", ParcelizeBridge::createRule) else null
+        val routing = rules?.let {
+            RouteProfiles.readBackup(if (content.has("routing")) content.getJSONObject("routing") else null, it)
+        }
+        val settings = if (setting && content.has("settings")) {
+            readParcels(content, "settings", KeyValuePair.CREATOR::createFromParcel)
+                .filterNot { it.key == RouteProfile.ACTIVE_KEY }
+        } else null
 
-            val groups = mutableListOf<ProxyGroup>()
-            val jsonGroups = content.getJSONArray("groups")
-            for (i in 0 until jsonGroups.length()) {
-                val data = Util.b64Decode(jsonGroups[i] as String)
-                val parcel = Parcel.obtain()
-                parcel.unmarshall(data, 0, data.size)
-                parcel.setDataPosition(0)
-                groups.add(ProxyGroup.CREATOR.createFromParcel(parcel))
-                parcel.recycle()
+        if (profiles != null || routing != null) {
+            SagerDatabase.instance.runInTransaction {
+                if (profiles != null && groups != null) {
+                    SagerDatabase.proxyDao.reset()
+                    SagerDatabase.groupDao.reset()
+                    SagerDatabase.groupDao.insert(groups)
+                    SagerDatabase.proxyDao.insert(profiles)
+                }
+                routing?.let(RouteProfiles::restore)
             }
-            SagerDatabase.groupDao.reset()
-            SagerDatabase.groupDao.insert(groups)
         }
-        if (rule && content.has("rules")) {
-            val rules = mutableListOf<RuleEntity>()
-            val jsonRules = content.getJSONArray("rules")
-            for (i in 0 until jsonRules.length()) {
-                val data = Util.b64Decode(jsonRules[i] as String)
-                val parcel = Parcel.obtain()
-                parcel.unmarshall(data, 0, data.size)
-                parcel.setDataPosition(0)
-                rules.add(ParcelizeBridge.createRule(parcel))
-                parcel.recycle()
-            }
-            RouteProfiles.restore(content.optJSONObject("routing"), rules)
-            if (RouteProfiles.all().any { it.autoUpdate && it.sourceUrl != null }) RouteProfileUpdater.schedule()
-        }
-        if (setting && content.has("settings")) {
-            val settings = mutableListOf<KeyValuePair>()
-            val jsonSettings = content.getJSONArray("settings")
-            for (i in 0 until jsonSettings.length()) {
-                val data = Util.b64Decode(jsonSettings[i] as String)
-                val parcel = Parcel.obtain()
-                parcel.unmarshall(data, 0, data.size)
-                parcel.setDataPosition(0)
-                val value = KeyValuePair.CREATOR.createFromParcel(parcel)
-                if (value.key != RouteProfile.ACTIVE_KEY) settings.add(value)
-                parcel.recycle()
-            }
-            val active = DataStore.activeRouteProfile
+        val active = routing?.activeId ?: DataStore.activeRouteProfile
+        if (settings != null) {
             PublicDatabase.instance.runInTransaction {
                 PublicDatabase.kvPairDao.reset()
                 PublicDatabase.kvPairDao.insert(settings)
                 PublicDatabase.kvPairDao.put(KeyValuePair(RouteProfile.ACTIVE_KEY).put(active))
             }
+        } else if (routing != null) {
+            DataStore.activeRouteProfile = active
         }
+        if (routing?.profiles?.any { it.autoUpdate && it.sourceUrl != null } == true) RouteProfileUpdater.schedule()
     }
 
+    private fun <T> readParcels(content: JSONObject, key: String, read: (Parcel) -> T): List<T> {
+        val entries = content.getJSONArray(key)
+        return (0 until entries.length()).map { index ->
+            val data = Util.b64Decode(entries.getString(index))
+            val parcel = Parcel.obtain()
+            try {
+                parcel.unmarshall(data, 0, data.size)
+                parcel.setDataPosition(0)
+                read(parcel)
+            } finally {
+                parcel.recycle()
+            }
+        }
+    }
 }

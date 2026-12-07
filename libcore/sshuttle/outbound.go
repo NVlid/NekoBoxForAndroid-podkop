@@ -46,6 +46,7 @@ type Outbound struct {
 	connectMu  sync.Mutex
 	mu         sync.Mutex
 	current    *mux.Mux
+	draining   []*mux.Mux
 	generation uint64
 	lifetime   context.Context
 	cancel     context.CancelFunc
@@ -112,7 +113,7 @@ func (o *Outbound) connect(ctx context.Context) (*mux.Mux, error) {
 	current := o.current
 	generation := o.generation
 	o.mu.Unlock()
-	if current != nil && current.Alive() {
+	if current != nil && current.CanOpenChannel() {
 		return current, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -159,7 +160,7 @@ func (o *Outbound) connect(ctx context.Context) (*mux.Mux, error) {
 		client.Close()
 		return nil, err
 	}
-	m, err := mux.New(r, w, func() { session.Close(); client.Close(); conn.Close() })
+	m, err := mux.New(r, w, func() { conn.Close(); client.Close() })
 	if err != nil {
 		session.Close()
 		client.Close()
@@ -177,6 +178,18 @@ func (o *Outbound) connect(ctx context.Context) (*mux.Mux, error) {
 		m.Close()
 		return nil, errors.New("sshuttle: network changed during connection establishment")
 	}
+	// Older sessions stay open until their last stream is closed.
+	draining := o.draining[:0]
+	for _, previous := range o.draining {
+		if previous.Alive() {
+			draining = append(draining, previous)
+		}
+	}
+	clear(o.draining[len(draining):])
+	if current != nil && current.Alive() {
+		draining = append(draining, current)
+	}
+	o.draining = draining
 	o.current = m
 	o.mu.Unlock()
 	succeeded = true
@@ -205,10 +218,15 @@ func (o *Outbound) InterfaceUpdated(ctx context.Context) {
 	o.mu.Lock()
 	o.generation++
 	current := o.current
+	draining := o.draining
 	o.current = nil
+	o.draining = nil
 	o.mu.Unlock()
 	if current != nil {
 		current.Close()
+	}
+	for _, previous := range draining {
+		previous.Close()
 	}
 }
 func (o *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
@@ -216,6 +234,15 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 		return nil, errors.New("sshuttle: only TCP is supported")
 	}
 	m, err := o.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := m.DialContext(ctx, destination.String())
+	if !errors.Is(err, mux.ErrChannelIDsExhausted) {
+		return conn, err
+	}
+	// A concurrent dial may have taken the last ID after connect checked it.
+	m, err = o.connect(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -206,66 +206,79 @@ object ProfileManager {
         }
     }
 
-    suspend fun getRules(): List<RuleEntity> {
-        val rules = SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID)
-        if (rules.isEmpty() && !DataStore.rulesFirstCreate) {
-            DataStore.rulesFirstCreate = true
-            createRule(
-                RuleEntity(
-                    name = app.getString(R.string.route_opt_block_quic),
-                    port = "443",
-                    network = "udp",
-                    outbound = -2
-                )
-            )
-            createRule(
-                RuleEntity(
-                    name = app.getString(R.string.route_opt_block_ads),
-                    domains = SrsRuleSets.RU_ADS_GEOSITE,
-                    outbound = -2
-                )
-            )
-        }
+    private fun builtInRules() = listOf(
+        RuleEntity(
+            name = app.getString(R.string.route_opt_block_quic),
+            port = "443",
+            network = "udp",
+            outbound = -2,
+        ),
+        RuleEntity(
+            name = app.getString(R.string.route_opt_block_ads),
+            domains = SrsRuleSets.RU_ADS_GEOSITE,
+            outbound = -2,
+        ),
+        RuleEntity(
+            name = app.getString(R.string.route_ru_blocked_domains),
+            domains = SrsRuleSets.RU_BLOCKED_GEOSITE,
+            enabled = true,
+        ),
+        RuleEntity(
+            name = app.getString(R.string.route_ru_blocked_ip),
+            ip = SrsRuleSets.RU_BLOCKED_GEOIP,
+            enabled = true,
+        ),
+    )
 
+    private fun legacyCountryRules() = listOf(
+        RuleEntity(name = app.getString(R.string.route_play_store, "中国"), domains = "googleapis.cn"),
+    ) + listOf("cn" to "中国", "ir" to "Iran", "ru" to "Russia").flatMap { (country, name) ->
+        listOf(
+            RuleEntity(name = app.getString(R.string.route_bypass_domain, name), domains = "geosite:$country", outbound = -1),
+            RuleEntity(name = app.getString(R.string.route_bypass_ip, name), ip = "geoip:$country", outbound = -1),
+        )
+    }
+
+    suspend fun resetRules(profileId: Long) {
+        SagerDatabase.instance.withTransaction {
+            val dao = SagerDatabase.rulesDao
+            dao.deleteProfileRules(profileId)
+            if (profileId == RouteProfile.DEFAULT_ID) {
+                dao.insert(builtInRules().mapIndexed { index, rule -> rule.copy(userOrder = index + 1L) })
+            }
+        }
+        if (profileId == RouteProfile.DEFAULT_ID) DataStore.rulesFirstCreate = true
+    }
+
+    suspend fun getRules(): List<RuleEntity> = SagerDatabase.instance.withTransaction {
+        val dao = SagerDatabase.rulesDao
+        val rules = dao.rulesForProfile(RouteProfile.DEFAULT_ID)
+        val defaults = builtInRules()
+        val initialize = rules.isEmpty() && !DataStore.rulesFirstCreate
+        if (initialize) {
+            dao.insert(defaults.mapIndexed { index, rule -> rule.copy(userOrder = index + 1L) })
+        }
         if (DataStore.routingDefaultsVersion < 1) {
-            val legacyCountryRules = SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID).filter {
-                it.domains == "googleapis.cn" ||
-                    (it.outbound == -1L && it.domains in setOf("geosite:cn", "geosite:ir", "geosite:ru")) ||
-                    (it.outbound == -1L && it.ip in setOf("geoip:cn", "geoip:ir", "geoip:ru"))
-            }
-            if (legacyCountryRules.isNotEmpty()) deleteRules(legacyCountryRules)
-
-            SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID)
-                .filter { it.domains == "geosite:category-ads-all" && it.outbound == -2L }
-                .forEach {
-                    it.domains = SrsRuleSets.RU_ADS_GEOSITE
-                    updateRule(it)
+            if (!initialize) {
+                val countryRules = legacyCountryRules()
+                val oldAds = defaults[1].copy(domains = "geosite:category-ads-all")
+                for (rule in rules) {
+                    when (rule.copy(id = 0, userOrder = 0)) {
+                        in countryRules -> dao.deleteById(rule.id)
+                        oldAds -> dao.updateRule(rule.copy(domains = SrsRuleSets.RU_ADS_GEOSITE))
+                    }
                 }
-
-            val currentRules = SagerDatabase.rulesDao.rulesForProfile(RouteProfile.DEFAULT_ID)
-            if (currentRules.none { it.domains == SrsRuleSets.RU_BLOCKED_GEOSITE }) {
-                createRule(
-                    RuleEntity(
-                        name = app.getString(R.string.route_ru_blocked_domains),
-                        domains = SrsRuleSets.RU_BLOCKED_GEOSITE,
-                        outbound = 0,
-                        enabled = true,
-                    ), false
-                )
+                var order = dao.nextOrder(RouteProfile.DEFAULT_ID) ?: 1L
+                defaults.filter { it.enabled }.filterNot { default ->
+                    rules.any { it.domains == default.domains && it.ip == default.ip }
+                }.forEach { dao.createRule(it.copy(userOrder = order++)) }
             }
-            if (currentRules.none { it.ip == SrsRuleSets.RU_BLOCKED_GEOIP }) {
-                createRule(
-                    RuleEntity(
-                        name = app.getString(R.string.route_ru_blocked_ip),
-                        ip = SrsRuleSets.RU_BLOCKED_GEOIP,
-                        outbound = 0,
-                        enabled = true,
-                    ), false
-                )
-            }
-            DataStore.routingDefaultsVersion = 1
         }
-        return SagerDatabase.rulesDao.rulesForProfile(RouteProfiles.active().id)
+        initialize to dao.rulesForProfile(RouteProfiles.active().id)
+    }.let { (initialized, rules) ->
+        if (initialized) DataStore.rulesFirstCreate = true
+        if (DataStore.routingDefaultsVersion < 1) DataStore.routingDefaultsVersion = 1
+        rules
     }
 
 }

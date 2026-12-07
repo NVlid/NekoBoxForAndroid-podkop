@@ -100,7 +100,9 @@ jobs:
           echo "ndk.dir=${ANDROID_HOME}/ndk/25.0.8775105" >> local.properties
           export LOCAL_PROPERTIES="${{ secrets.LOCAL_PROPERTIES }}"
           ./run init action gradle
+          python3 buildScript/check_native_abis.py app/libs/libcore.aar
           ./gradlew app:assembleOssRelease
+          python3 buildScript/check_native_abis.py app/build/outputs/apk/oss/release/*.apk
       - name: Verify the release signer
         env:
           EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}

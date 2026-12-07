@@ -3,13 +3,50 @@ package sshuttle
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/NVlid/NekoBoxForAndroid-podkop/dnscat2/stream"
 )
+
+func TestExhaustedSessionDrainsOpenChannels(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := &Mux{
+		ctx: ctx, cancel: cancel, queue: make(chan frame, 8),
+		next: maxChannelID - 2, channels: make(map[uint16]*stream.Conn),
+	}
+	first, err := m.DialContext(ctx, "127.0.0.1:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := m.DialContext(ctx, "127.0.0.1:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.CanOpenChannel() {
+		t.Fatal("exhausted session can still accept new channels")
+	}
+	if _, err := m.DialContext(ctx, "127.0.0.1:80"); !errors.Is(err, ErrChannelIDsExhausted) {
+		t.Fatalf("opening a channel after exhaustion: %v", err)
+	}
+	last.Close()
+	if !m.Alive() {
+		t.Fatal("session closed while an existing channel was still open")
+	}
+	if _, err := first.Write([]byte("still connected")); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	if m.Alive() {
+		t.Fatal("exhausted session did not close after its last channel drained")
+	}
+}
 
 // This test runs the actual upstream Python server, not a Go peer that could
 // share the same protocol bug. CI installs the pinned sshuttle wheel.

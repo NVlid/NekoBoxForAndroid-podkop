@@ -23,7 +23,11 @@ const (
 	cmdEOF     = 0x4205
 	cmdData    = 0x4206
 	cmdRoutes  = 0x4207
+
+	maxChannelID = 65535
 )
+
+var ErrChannelIDsExhausted = errors.New("sshuttle: channel IDs exhausted")
 
 // Bootstrap invokes the real, installed upstream server. A fixed version is
 // required so its private main() signature cannot change underneath the app.
@@ -45,7 +49,6 @@ type Mux struct {
 	mu             sync.Mutex
 	next           uint16
 	channels       map[uint16]*stream.Conn
-	used           map[uint16]bool
 	once           sync.Once
 }
 
@@ -62,13 +65,19 @@ func New(reader io.Reader, writer io.Writer, closeTransport func()) (*Mux, error
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Mux{ctx: ctx, cancel: cancel, reader: reader, writer: writer,
 		closeTransport: closeTransport, queue: make(chan frame, 64),
-		channels: make(map[uint16]*stream.Conn), used: make(map[uint16]bool)}
+		channels: make(map[uint16]*stream.Conn)}
 	go m.writeLoop()
 	go m.readLoop()
 	return m, nil
 }
 
 func (m *Mux) Alive() bool { return m.ctx.Err() == nil }
+
+func (m *Mux) CanOpenChannel() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Alive() && m.next < maxChannelID
+}
 
 func (m *Mux) DialContext(ctx context.Context, destination string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(destination)
@@ -81,30 +90,25 @@ func (m *Mux) DialContext(ctx context.Context, destination string) (net.Conn, er
 		family = 10
 	}
 	m.mu.Lock()
-	var id uint16
 	// Do not recycle IDs within a session: delayed EOF/DATA for an old stream
 	// must not be delivered to a newly opened stream.
-	for attempt := 0; attempt < 65535; attempt++ {
-		m.next++
-		if m.next == 0 {
-			m.next++
-		}
-		if !m.used[m.next] {
-			id = m.next
-			m.used[id] = true
-			break
-		}
-	}
-	if id == 0 {
+	if m.next == maxChannelID {
 		m.mu.Unlock()
-		return nil, errors.New("sshuttle: channel IDs exhausted; reconnect")
+		return nil, ErrChannelIDsExhausted
 	}
+	m.next++
+	id := m.next
 	conn := stream.New(m.ctx, destination,
 		func(ctx context.Context, data []byte) error { return m.send(ctx, frame{id, cmdData, data}) },
 		func() {
 			m.mu.Lock()
 			delete(m.channels, id)
+			drained := m.next == maxChannelID && len(m.channels) == 0
 			m.mu.Unlock()
+			if drained {
+				m.Close()
+				return
+			}
 			// Never block the read-loop on local teardown.
 			for _, command := range []uint16{cmdEOF, cmdStop} {
 				select {
